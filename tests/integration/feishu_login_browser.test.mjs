@@ -127,6 +127,38 @@ async function startFeishu(page) {
   await page.waitForURL('**/authorize');
 }
 
+test('登录星空首帧可见，流星在品牌区内移动，减少动态时保留静态星点', {skip: !!goOrigin}, () => withPage(async page => {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({width, height: 844});
+    await page.emulateMedia({reducedMotion: 'no-preference'});
+    await page.goto(origin + '/#/login');
+    const meteor = page.locator('.login-meteor').first();
+    await meteor.waitFor();
+    // Sample the CSS timeline at first paint and 400 ms, independent of machine speed.
+    const frames = await meteor.evaluate(node => {
+      const animation = node.getAnimations()[0];
+      animation.pause();
+      const bounds = node.closest('.login-brand').getBoundingClientRect();
+      return [0, 400].map(time => {
+        animation.currentTime = time;
+        const rect = node.getBoundingClientRect();
+        return {x: rect.x, opacity: Number(getComputedStyle(node).opacity),
+          inside: rect.right > bounds.left && rect.left < bounds.right && rect.top < bounds.bottom && rect.bottom > bounds.top};
+      });
+    });
+    assert.ok(frames.every(frame => frame.inside && frame.opacity > .45));
+    assert.ok(frames[1].x > frames[0].x);
+    await page.emulateMedia({reducedMotion: 'reduce'});
+    const stars = await page.locator('.login-star').evaluateAll(nodes => nodes.map(node => {
+      const style = getComputedStyle(node);
+      return {size: node.getBoundingClientRect().width, opacity: Number(style.opacity), animation: style.animationName};
+    }));
+    assert.ok(stars.some(star => star.size >= 3));
+    assert.ok(stars.every(star => star.size >= 2 && star.opacity >= .5 && star.animation === 'none'));
+    assert.equal(await meteor.evaluate(node => node.getAnimations().length), 0);
+  }
+}));
+
 test('新版登录品牌：八秒整组切页、手动重置、隐藏暂停和减少动态', {skip: !!goOrigin}, () => withPage(async page => {
   await page.clock.install();
   await page.goto(origin + '/#/login');
