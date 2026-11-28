@@ -14,6 +14,8 @@ import (
 // An input to the isolated planner has no transcript, sources, tools, persona,
 // project IDs or ambient credentials. Intent is an explicit UI role selector.
 type PlanRequest struct {
+	BusinessDate      string `json:"business_date,omitempty"`
+	BusinessTimezone  string `json:"business_timezone,omitempty"`
 	Group             bool   `json:"group,omitempty"`
 	DisplayedProposal bool   `json:"displayed_proposal,omitempty"`
 	ProjectSelected   bool   `json:"project_selected,omitempty"`
@@ -153,7 +155,7 @@ func (p Plan) Validate(r PlanRequest) error {
 			return errors.New("invalid semantic plan: evidence_period.evidence_or_timezone")
 		}
 		switch scope.Kind {
-		case "last_week", "this_week":
+		case "day_before_yesterday", "yesterday", "today", "tomorrow", "day_after_tomorrow", "last_week", "this_week":
 			if scope.From != "" || scope.To != "" {
 				return errors.New("invalid semantic plan: evidence_period.relative_bounds")
 			}

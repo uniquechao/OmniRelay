@@ -168,12 +168,9 @@ func (s *Service) authorize(ctx context.Context, tx pgx.Tx, id string) (work, er
 		}
 	}
 	if w.Kind == "project_group_chat" && w.Plan.GroupReply != nil && !w.openTaskReply() {
-		w.Prompt += "\n通过飞书回复当前群。此群的 chat_id 为 " + w.Address.Chat + "。查询本群消息时直接使用此群 ID。按实际取得的资料回答，说明查询范围。"
+		w.Prompt += "\n通过飞书回复当前群。此群的 chat_id 为 " + w.Address.Chat + "。查询本群消息时直接使用此群 ID。按实际取得的资料回答。"
 		if w.groupSources() {
 			w.Prompt += "\n本轮向全群展示答复。使用本群可见的工具目录，按实际取得的资料陈述事实。查询时间范围时先核对项目业务日期，再按日期检索本群消息。"
-			if w.Plan.Mode == "draft" && singleBrief(w.Plan) {
-				w.Prompt += "整理项目整体简报时同时读取 task_board_get 和本期原始群消息，用户另行限定来源时遵从其要求。按事项写给群同事，直接交代结果或受阻原因。普通问询与机器人回执不算进展。没有可核实的业务变化时，一句话说明。群正文使用纯文本，在标题交代日期，省略取证流水。"
-			}
 		}
 	}
 	if w.Address.Mode == GroupNotice || w.groupSources() {
@@ -266,8 +263,16 @@ func (s *Service) claimOne(ctx context.Context) (work, error) {
 			if err = tx.QueryRow(ctx, displayedProposalQuery, id).Scan(&w.PlanRequest.DisplayedProposal); err != nil {
 				return err
 			}
-			return tx.QueryRow(ctx, `UPDATE agent_group_work SET lease_until=least(deadline,now()+interval '100 seconds'),generation=generation+1 WHERE id=$1
+			err = tx.QueryRow(ctx, `UPDATE agent_group_work SET lease_until=least(deadline,now()+interval '100 seconds'),generation=generation+1 WHERE id=$1
    RETURNING coalesce(question,group_question,direct_question),requested_intent,mode='private_reply',project_id<>'',mode='group_reply',generation,lease_until`, id).Scan(&w.PlanRequest.Text, &w.PlanRequest.Intent, &w.PlanRequest.Private, &w.PlanRequest.ProjectSelected, &w.PlanRequest.Group, &w.Generation, &w.planDeadline)
+			if err != nil || !w.PlanRequest.ProjectSelected {
+				return err
+			}
+			received, err := projectQuestionTime(ctx, tx, id)
+			if err == nil {
+				w.PlanRequest.BusinessDate, w.PlanRequest.BusinessTimezone = received.Format(time.DateOnly), received.Location().String()
+			}
+			return err
 		}
 		if state == "sending" {
 			_, err = tx.Exec(ctx, "UPDATE agent_group_work SET state='unknown',reason='missing_platform_receipt' WHERE id=$1", id)

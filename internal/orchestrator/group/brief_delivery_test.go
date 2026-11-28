@@ -149,11 +149,11 @@ VALUES('tenant','app','north','optical','change','task.moved','alice','小林','
 	}
 	if scenario == "仅看板" {
 		g.sql(`SELECT set_config('omnirelay.task_actor','alice',true);
-INSERT INTO project_tasks(tenant_key,app_id,project_id,id,title,status,position) VALUES
- ('tenant','app','north','release','现场版本上线','done',1),('tenant','app','north','pilot','分拣设备试点','blocked',2);
+INSERT INTO project_tasks(tenant_key,app_id,project_id,id,title,status,position,blocked_reason) VALUES
+ ('tenant','app','north','release','现场版本上线','done',1,''),('tenant','app','north','pilot','分拣设备试点','blocked',2,'xx嗯');
 INSERT INTO project_task_activity(tenant_key,app_id,project_id,task_id,kind,action,actor_id,actor_name,before_values,after_values)
 VALUES ('tenant','app','north','release','change','task.moved','alice','小林','{"状态":"进行中"}','{"状态":"已完成"}'),
-       ('tenant','app','north','pilot','change','task.moved','alice','小林','{"状态":"进行中"}','{"状态":"受阻"}')`)
+       ('tenant','app','north','pilot','change','task.moved','alice','小林','{"状态":"进行中"}','{"状态":"受阻","受阻原因":"xx嗯"}')`)
 	}
 	id := receive("om_summary", "总结下项目周截面简报")
 	g.step()
@@ -181,7 +181,7 @@ VALUES ('tenant','app','north','release','change','task.moved','alice','小林',
 		t.Fatalf("unexpected group receipt: %q", g.texts)
 	}
 	body := g.texts[0]
-	for _, hidden := range []string{"绯红", "灰鹭", "msg-business", "noise-one", "noise-two", "om_summary", "group-north", "chat_search_messages", "task_board_get", "PRIVATE-BRIEF-ONLY", "工作台"} {
+	for _, hidden := range []string{"绯红", "灰鹭", "xx嗯", "msg-business", "noise-one", "noise-two", "om_summary", "group-north", "chat_search_messages", "task_board_get", "PRIVATE-BRIEF-ONLY", "工作台"} {
 		if strings.Contains(body, hidden) {
 			t.Fatalf("disclosed %s: %s", hidden, body)
 		}

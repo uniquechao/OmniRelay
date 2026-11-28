@@ -17,7 +17,14 @@ const proposalMarker = "OMNI_PROPOSALS_JSON"
 func singleBrief(p routing.Plan) bool {
 	return len(p.Actions) == 1 && p.Actions[0].Tool == "briefing_save"
 }
+func groupPeriodBrief(p routing.Plan) bool {
+	return p.Mode == "draft" && singleBrief(p) && p.EvidencePeriod != nil && p.GroupReply != nil && p.GroupReply.Scope == "group"
+}
+
 func draftInstructions(p routing.Plan) string {
+	if groupPeriodBrief(p) {
+		return "\n这是群项目简报。先按约定来源核对资料，整体进展需读正式看板和期间群消息。最终返回一个 JSON 对象，形如 {\"facts\":[{\"source\":\"task\",\"ref\":\"工具返回的任务编号\",\"text\":\"具体事项在什么时候发生了什么变化或取得什么结果。\"}]}。source 为 task 或 message，ref 填看板任务编号（无编号时填返回的完整标题）或原始群消息 id。按用户要求的语言和详略写 text，常规群简报每项一句，先写成果和阻碍。看板结单只写看板登记，若任务标题疑似表示上线或交付，标明实际发布是否已有凭据。不要填标题、取证说明、查询范围、无关问答、来源清单或泛化建议。询问某事是否完成不能证明该事发生，也不必在简报解释排除了哪些问题。若一句提问同时明确报告了已发生的业务事实，可以只写其中已确认的事实。没有一条可核实的业务事实时只返回 {\"facts\":[]}。"
+	}
 	if singleBrief(p) {
 		return "\n用户本轮要审阅的是一份新项目简报草稿。通过可用工具取齐依据，只返回用户将确认保存的简报本身。第一行用 \"# 标题\"，空一行后写完整 Markdown 正文。保留用户要求的来源标识。不要输出 JSON、操作说明、确认提示或写入成功声明。草稿目标：" + string(p.PromptJSON())
 	}
@@ -26,6 +33,13 @@ func draftInstructions(p routing.Plan) string {
 func (s *Service) publishDraft(ctx context.Context, tx pgx.Tx, w work, answer string) (string, error) {
 	var supplied []map[string]string
 	var prose string
+	if groupPeriodBrief(w.Plan) {
+		text, ok, err := s.groupBriefText(ctx, tx, w, answer)
+		if !ok || err != nil {
+			return text, err
+		}
+		answer = text
+	}
 	if singleBrief(w.Plan) {
 		a := w.Plan.Actions[0]
 		fields := map[string]string{}

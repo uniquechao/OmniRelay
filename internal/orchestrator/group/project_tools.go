@@ -246,6 +246,10 @@ func (s *Service) projectTool(ctx context.Context, c projectCall) (json.RawMessa
 				if err != nil {
 					return err
 				}
+				citations := evidenceCitations(c.Name, c.Args, result)
+				if groupPeriodBrief(w.Plan) {
+					citations = groupBriefReferences(readName, result)
+				}
 				for _, read := range reads {
 					fingerprint, err := toolDigest(read.Args)
 					if err != nil {
@@ -255,7 +259,7 @@ func (s *Service) projectTool(ctx context.Context, c projectCall) (json.RawMessa
 					if err != nil {
 						return err
 					}
-					if _, err = tx.Exec(ctx, "INSERT INTO agent_project_tool_reads(work_id,tool,fingerprint,args,digest,citations,continuity_only) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING", w.Work, read.Name, fingerprint, read.Args, digest, evidenceCitations(c.Name, c.Args, result), !w.groupSources() && !t.PrivateSource && w.Role != "query"); err != nil {
+					if _, err = tx.Exec(ctx, "INSERT INTO agent_project_tool_reads(work_id,tool,fingerprint,args,digest,citations,continuity_only) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING", w.Work, read.Name, fingerprint, read.Args, digest, citations, !w.groupSources() && !t.PrivateSource && w.Role != "query"); err != nil {
 						return err
 					}
 				}

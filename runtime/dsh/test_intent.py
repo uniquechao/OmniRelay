@@ -64,6 +64,31 @@ class PlannerTest(unittest.TestCase):
             result, _ = self.run_model(text, model, group=True)
             self.assertEqual(result["group_reply"]["source_scope"], expected)
 
+    def test_yesterday_uses_symbolic_date_without_model_clock(self):
+        def model(payload):
+            period = payload["tools"][0]["input_schema"]["properties"]["evidence_period"]["anyOf"]
+            relative = next(branch for branch in period if "yesterday" in branch.get("properties", {}).get("kind", {}).get("enum", []))
+            self.assertEqual(set(relative["properties"]), {"kind", "evidence"})
+            self.assertFalse(relative["additionalProperties"])
+            value = {"dialogue_act":"other", "kind":"inspect_existing_or_answer", "intent":"project",
+                     "evidence_period":{"kind":"yesterday","evidence":"昨天"}, "group_response":"answer"}
+            return {"stop_reason":"tool_use","content":[{"type":"tool_use","name":"classify_request","input":value}]}
+        result, calls = self.run_model("总结本群昨天的讨论。", model, group=True)
+        self.assertEqual(result["evidence_period"], {"kind":"yesterday", "evidence":"昨天"})
+        self.assertEqual(len(calls), 1)
+
+    def test_other_periods_receive_selected_projects_question_date(self):
+        def model(payload):
+            self.assertIn('"business_date": "2026-11-28"', payload["system"])
+            self.assertIn('"business_timezone": "Asia/Shanghai"', payload["system"])
+            self.assertEqual(payload["messages"][0]["content"], "请总结本月头两天的群内结论。")
+            period = {"kind":"range", "evidence":"本月头两天", "from":"2026-11-01", "to":"2026-11-02"}
+            value = {"dialogue_act":"other","kind":"inspect_existing_or_answer","intent":"project","evidence_period":period}
+            return {"stop_reason":"tool_use","content":[{"type":"tool_use","name":"classify_request","input":value}]}
+        plan, _ = self.run_model("请总结本月头两天的群内结论。", model, project_selected=True,
+                                 business_date="2026-11-28", business_timezone="Asia/Shanghai")
+        self.assertEqual(plan["evidence_period"]["to"], "2026-11-02")
+
     def test_repeated_structured_results(self):
         for text,(_,mode) in QUESTIONS.items():
             for _ in range(3):

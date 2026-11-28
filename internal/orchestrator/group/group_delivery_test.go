@@ -95,17 +95,20 @@ func TestLiveGroupReplySemantics(t *testing.T) {
 	}
 	g, client, _, _ := openImageGate(t)
 	for _, tc := range []struct {
-		question, kind string
-		mention        bool
+		question, kind, period string
+		mention                bool
 	}{
-		{"请列一下现在还在排队或卡住的工作，顺便提醒各自负责人。", "open_tasks", true},
-		{"列出本项目未完成任务和负责人，别通知他们。", "open_tasks", false},
-		{"总结本群昨天的讨论。", "answer", false},
+		{"请列一下现在还在排队或卡住的工作，顺便提醒各自负责人。", "open_tasks", "", true},
+		{"列出本项目未完成任务和负责人，别通知他们。", "open_tasks", "", false},
+		{"总结本群昨天的讨论。", "answer", "yesterday", false},
 	} {
 		r := routing.PlanRequest{Text: tc.question, Group: true, ProjectSelected: true}
 		p, err := client.Plan(g.ctx, r)
 		if err != nil || p.Validate(r) != nil || p.GroupReply == nil || p.GroupReply.Kind != tc.kind || (p.GroupReply.MentionEvidence != "") != tc.mention {
 			t.Fatalf("question %q, plan %+v (%v)", tc.question, p, err)
+		}
+		if tc.period != "" && (p.EvidencePeriod == nil || p.EvidencePeriod.Kind != tc.period || p.EvidencePeriod.From != "" || p.EvidencePeriod.To != "") {
+			t.Fatalf("question %q: planner must defer calendar binding to Gateway: %+v", tc.question, p.EvidencePeriod)
 		}
 	}
 }

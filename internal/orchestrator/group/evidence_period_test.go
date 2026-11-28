@@ -2,19 +2,26 @@ package group
 
 import (
 	"context"
-	"github.com/uniquechao/OmniRelay/internal/routing"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/uniquechao/OmniRelay/internal/routing"
 )
 
-func TestEvidenceWeeksUseLocalCalendarAndAdmissionDate(t *testing.T) {
+func TestEvidencePeriodsUseLocalCalendarAndAdmissionDate(t *testing.T) {
 	anchor := time.Date(2026, 11, 2, 1, 10, 0, 0, time.UTC)
 	for _, tc := range []struct{ zone, kind, from, to string }{
 		{"Asia/Shanghai", "last_week", "2026-10-26", "2026-11-01"},
 		{"America/New_York", "last_week", "2026-10-19", "2026-10-25"},
 		{"America/New_York", "this_week", "2026-10-26", "2026-11-01"},
 		{"Asia/Shanghai", "this_week", "2026-11-02", "2026-11-02"},
+		{"Asia/Shanghai", "yesterday", "2026-11-01", "2026-11-01"},
+		{"America/New_York", "yesterday", "2026-10-31", "2026-10-31"},
+		{"America/New_York", "today", "2026-11-01", "2026-11-01"},
+		{"America/New_York", "day_before_yesterday", "2026-10-30", "2026-10-30"},
+		{"America/New_York", "tomorrow", "2026-11-02", "2026-11-02"},
+		{"America/New_York", "day_after_tomorrow", "2026-11-03", "2026-11-03"},
 	} {
 		p := routing.EvidencePeriod{Kind: tc.kind, Timezone: tc.zone}
 		if err := resolveEvidenceDates(&p, anchor); err != nil || p.From != tc.from || p.To != tc.to {
@@ -33,6 +40,27 @@ func TestEvidenceWeeksUseLocalCalendarAndAdmissionDate(t *testing.T) {
 		if (p.Validate(routing.PlanRequest{Text: "请总结本月头两天的群内结论。"}) == nil) != tc.ok {
 			t.Error(tc)
 		}
+	}
+}
+func TestYesterdayBindsAtOriginalGroupQuestion(t *testing.T) {
+	g := newGate(t)
+	const question = "总结本群昨天的讨论。"
+	g.PlanIntent = func(_ context.Context, r routing.PlanRequest) (routing.Plan, error) {
+		if r.BusinessDate != "2026-01-01" || r.BusinessTimezone != "Asia/Shanghai" {
+			t.Fatalf("planner received a different project calendar: %+v", r)
+		}
+		return routing.Plan{Intent: "project", Mode: "read", GroupReply: &routing.GroupResponse{Kind: "answer", Scope: "group"}, EvidencePeriod: &routing.EvidencePeriod{Kind: "yesterday", Evidence: "昨天"}}, nil
+	}
+	id := g.projectMention("frozen-yesterday", question)
+	g.sql("UPDATE agent_group_work SET group_asked_at='2026-01-01T00:01:00+08:00' WHERE id=$1", id)
+	w, err := g.claim(g.ctx)
+	if err != nil || w.Plan.EvidencePeriod == nil || w.Plan.EvidencePeriod.From != "2025-12-31" || w.Plan.EvidencePeriod.To != "2025-12-31" {
+		t.Fatal(w.Plan.EvidencePeriod, err)
+	}
+	g.sql("UPDATE agent_group_work SET lease_until=NULL WHERE id=$1", id)
+	retry, err := g.claim(g.ctx)
+	if err != nil || retry.Plan.EvidencePeriod == nil || *retry.Plan.EvidencePeriod != *w.Plan.EvidencePeriod {
+		t.Fatal(retry.Plan.EvidencePeriod, err)
 	}
 }
 func TestSourcePeriodSurvivesRetryIndependentOfFilingDate(t *testing.T) {
