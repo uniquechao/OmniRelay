@@ -160,6 +160,11 @@ VALUES ('tenant','app','north','release','change','task.moved','alice','小林',
 	g.state(id, "ready")
 	g.step()
 	g.state(id, "sent")
+	if len(g.replies) != 1 || g.replies[0].Message != "om_summary" || len(g.texts) != 1 {
+		t.Fatalf("unexpected group receipt: %q", g.texts)
+	}
+	body := g.texts[0]
+	t.Logf("隔离飞书群收到的简报正文\n%s", body)
 	var plan routing.Plan
 	var sourceReads, detailReads, boardReads, writes, briefs int
 	if err := g.DB.QueryRow(g.ctx, `SELECT semantic_plan,
@@ -177,10 +182,6 @@ VALUES ('tenant','app','north','release','change','task.moved','alice','小林',
 	if scenario == "现场反馈" && detailReads == 0 {
 		t.Fatal("missing original long message read")
 	}
-	if len(g.replies) != 1 || g.replies[0].Message != "om_summary" {
-		t.Fatalf("unexpected group receipt: %q", g.texts)
-	}
-	body := g.texts[0]
 	for _, hidden := range []string{"绯红", "灰鹭", "xx嗯", "msg-business", "noise-one", "noise-two", "om_summary", "group-north", "chat_search_messages", "task_board_get", "PRIVATE-BRIEF-ONLY", "工作台"} {
 		if strings.Contains(body, hidden) {
 			t.Fatalf("disclosed %s: %s", hidden, body)
@@ -214,5 +215,4 @@ VALUES ('tenant','app','north','release','change','task.moved','alice','小林',
 			t.Fatalf("expected a concise evidence-based empty report: %s", body)
 		}
 	}
-	t.Logf("隔离飞书群收到的简报正文\n%s", body)
 }

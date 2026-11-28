@@ -18,7 +18,7 @@ QUESTIONS = {
 }
 
 class PlannerTest(unittest.TestCase):
-    def run_model(self, text, respond, **context):
+    def run_model(self, text, respond, catalog=None, **context):
         observed = []
         class Model:
             def open(inner, req, timeout):
@@ -28,7 +28,7 @@ class PlannerTest(unittest.TestCase):
                 self.assertGreater(timeout,0)
                 return io.BytesIO(json.dumps(respond(payload)).encode())
         with patch("urllib.request.build_opener",return_value=Model()):
-            result=semantic_plan(CFG,{"request":{"text":text,"intent":"project","private":False, **context},"catalog":CATALOG,"server_fields":["expected_version","generation"]},urllib.request.HTTPRedirectHandler())
+            result=semantic_plan(CFG,{"request":{"text":text,"intent":"project","private":False, **context},"catalog":CATALOG if catalog is None else catalog,"server_fields":["expected_version","generation"]},urllib.request.HTTPRedirectHandler())
         return result,observed
 
     def respond(self, payload):
@@ -63,6 +63,45 @@ class PlannerTest(unittest.TestCase):
                 return {"stop_reason":"tool_use","content":[{"type":"tool_use","name":"classify_request","input":value}]}
             result, _ = self.run_model(text, model, group=True)
             self.assertEqual(result["group_reply"]["source_scope"], expected)
+
+    def test_deliverable_resolves_group_brief_without_granting_writes(self):
+        for text, product, generic_kind, role, expected in [
+            ("总结下项目周截面简报", "project_brief", "inspect_existing_or_answer", "", "draft"),
+            ("给大家出一份本期进度通报", "project_brief", "compose_for_review", "project", "draft"),
+            ("概括一下昨天已经发过的简报", "existing_brief", "inspect_existing_or_answer", "project", "read"),
+            ("打开那份报告，我想看看结论", "existing_brief", "compose_for_review", "knowledge", "read"),
+            ("总结一下群里讨论了什么", "answer", "inspect_existing_or_answer", "project", "read"),
+            ("用上述内容写出简报并保存", "project_brief", "apply_business_change_now", "project", "execute"),
+            ("帮我起草本期简报", "project_brief", "inspect_existing_or_answer", "knowledge", "clarify"),
+        ]:
+            with self.subTest(text=text, expected=expected):
+                def model(payload):
+                    tool = payload["tool_choice"]["name"]
+                    schema = payload["tools"][0]["input_schema"]["properties"]
+                    if tool == "classify_request":
+                        self.assertIn(product, schema["group_response"]["enum"])
+                        value = {"dialogue_act":"other", "kind":generic_kind, "intent":"project",
+                                 "evidence_period":None, "group_response":product}
+                    else:
+                        self.assertIn(expected, ("draft", "execute"))
+                        self.assertEqual(schema["mode"]["enum"], [expected])
+                        permitted = schema["actions"]["items"]["properties"]["tool"]["enum"]
+                        if expected == "draft":
+                            self.assertEqual(permitted, ["briefing_save"])
+                            self.assertEqual(schema["actions"]["maxItems"], 1)
+                        else:
+                            self.assertIn("task_create", permitted)
+                        value = {"mode":expected, "actions":[{"tool":"briefing_save", "evidence":text,
+                                "fields":{"business_date":"@today"}, "generate":["title","body"]}]}
+                    return {"stop_reason":"tool_use","content":[{"type":"tool_use","name":tool,"input":value}]}
+                plan, calls = self.run_model(text, model, catalog=CATALOG + [{"name":"task_create"}], group=True, intent=role)
+                self.assertEqual(plan["mode"], expected)
+                self.assertEqual(plan["intent"], role or "project")
+                self.assertEqual(plan["group_reply"]["kind"], "answer")
+                if expected in ("draft", "execute"):
+                    self.assertEqual([action["tool"] for action in plan["actions"]], ["briefing_save"])
+                else:
+                    self.assertEqual((len(calls),plan["actions"]), (1, []))
 
     def test_yesterday_uses_symbolic_date_without_model_clock(self):
         def model(payload):

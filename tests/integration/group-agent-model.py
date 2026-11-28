@@ -39,7 +39,7 @@ class Model(BaseHTTPRequestHandler):
                     value["group_response"]="answer"
             else:
                 source = json.loads(original)
-                if set(source) - {"text","intent","private","displayed_proposal","project_selected","group"}:
+                if set(source) - {"text","intent","private","displayed_proposal","project_selected","group","business_date","business_timezone"}:
                     return self.send_error(400,"unexpected planner context")
                 text, intent = source["text"], source.get("intent","project")
                 value = {"mode":"read","actions":[]}

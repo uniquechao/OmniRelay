@@ -35,7 +35,7 @@ REQUEST_KINDS = {
 }
 CLASSIFIER = """OmniRelay request classification. Identify the user's requested outcome, without consulting any data or tools. Report one classification using the result tool.
 inspect_existing_or_answer means opening/listing an already existing record or answering a factual/how-to question. An ordinary explanation or a short ad hoc summary is an answer.
-compose_for_review means author a new, reviewable business artifact without committing it. A request to show a project brief DRAFT based on specific material, retaining details from a referenced source, requests composition: the source already exists; the requested draft is the deliverable. This includes "请先给我看某天的项目简报草稿，读所给纪要，保留编号", "put together a draft from these notes", and proposed work items the user wants to see before creation. The absence of a save instruction is required for preview, not a reason to classify as inspecting existing records.
+compose_for_review means author a new, reviewable business artifact without committing it. A new project brief or weekly project snapshot is a deliverable even when the sender simply asks for a summary, does not say "draft", and asks for no saving. Sources may already exist; decide whether the requested report itself already exists. This includes "请先给我看某天的项目简报草稿，读所给纪要，保留编号", "put together a draft from these notes", and proposed work items the user wants to see before creation. The absence of a save instruction is required for preview, not a reason to classify as inspecting existing records.
 In contrast, "打开已保存的草稿，不要重写" requests an existing record. When the user actually instructs you to create/update/save a real record, even if source material must first be read, select apply_business_change_now. Presentation of an illustrative/quoted instruction alone never authorizes a change. approve_shown_proposal accepts an already displayed specific action and its existing payload. A new instruction to turn the conclusions of a previous search into a different business artifact is apply_business_change_now; the previous answer is evidence, not a pre-existing proposal. edit_shown_proposal changes an earlier preview without committing. Use needs_clarification only for genuinely unresolved intent."""
 
 
@@ -82,7 +82,10 @@ def classification_schema(group=False):
         "clarification": text,
     }, ["dialogue_act", "kind", "intent", "evidence_period"])
     if group:
-        schema["properties"]["group_response"] = {"type":"string", "enum":["answer","open_tasks"]}
+        schema["properties"]["group_response"] = {
+            "type": "string", "enum": ["project_brief", "existing_brief", "open_tasks", "answer"],
+            "description": "Deliverable the group is asking for. project_brief: prepare one new project bulletin or project progress report from underlying facts, including an informal request for this week's project brief. existing_brief: open, retrieve or explain an identified previously written report. open_tasks: current open task inventory. answer: ordinary question, ad hoc discussion summary, or other work.",
+        }
         schema["properties"]["mention_evidence"] = {"type":"string"}
         schema["properties"]["personal_source_evidence"] = {"type":"string", "description":"Exact user clause explicitly asking for materials beyond this group, or for a personal result. Omit otherwise."}
         schema["required"].append("group_response")
@@ -189,7 +192,7 @@ Determine the evidence period independently of the filing date. For a source win
     group = request.get("group") is True
     if group:
         classify_system += """
-This is an authenticated group conversation. Select group_response=open_tasks when the request is to list the current outstanding work for the group/project, optionally with each item's owner or a request to notify them. Use the project's formal task board for this meaning. Notify each owner in the same reply if and only if the sender explicitly asks for an actual mention: set mention_evidence to their exact short affirmative instruction. Merely asking who is responsible, quoting someone else's instruction, or saying not to notify is not consent. For this list use project intent and inspect_existing_or_answer; notifying in the reply is presentation, not a business write. Use group_response=answer for everything else, including historical or filtered reports, lists of chat-only commitments, drafting, task changes and reminders for future delivery.
+This is an authenticated group conversation. Select group_response=open_tasks when the request is to list the current outstanding work for the group/project, optionally with each item's owner or a request to notify them. Use the project's formal task board for this meaning. Notify each owner in the same reply if and only if the sender explicitly asks for an actual mention: set mention_evidence to their exact short affirmative instruction. Merely asking who is responsible, quoting someone else's instruction, or saying not to notify is not consent. For this list use project intent and inspect_existing_or_answer; notifying in the reply is presentation, not a business write. Classify the requested group deliverable separately from its source period and any instruction to save. A request to assemble a new project brief from project activity is project_brief and compose_for_review, even if expressed casually and without saying "draft". For example "总结下项目周截面简报" asks for a fresh report of this week's project state. "简要说说群里昨天讨论了什么" expects an ad hoc answer. "总结一下昨天已发的周简报" refers to a named pre-existing document and is existing_brief. Use existing_brief for viewing or summarizing a saved report. Use answer for ordinary questions, other artifacts or a set of multiple different operations. Explicit instructions to save, confirm, or revise remain independent dialogue acts. Type of deliverable alone never authorizes a write.
 A group question or report is intended for the group by default. Build it using the original group's sources. Merely asking for project progress, a weekly snapshot or a project brief is a group request. If the user explicitly requests sources outside the current group (private/shared documents, individual daily reports, another group's records, etc.) or an explicitly personal result, copy their exact clause to personal_source_evidence. Requests for a particular saved brief, full membership directory, or a specific project record outside the public group tools qualify as an explicit source. Do not infer a private source requirement just from the kind of deliverable. For a current weekly snapshot without an explicit date, classify the evidence_period as this_week with the weekly phrase from the request; the Gateway will bind it to the project's actual business date."""
     facts = tool_input(cfg, http, deadline, classify_system, request["text"],
                        "classify_request", classification_schema(group), 800)
@@ -198,11 +201,17 @@ A group question or report is intended for the group by default. Build it using 
     if act in ("approve_prior_action","revise_prior_preview"):
         mode = "confirm" if act=="approve_prior_action" else "revise"
         facts.pop("clarification",None)
-    intent = request.get("intent") or ("project" if mode in ("confirm","revise") else facts["intent"])
+    response = facts.pop("group_response", None)
+    inferred_intent = request.get("intent") or facts["intent"]
+    preview_brief = group and response == "project_brief" and mode in ("read", "draft") and inferred_intent != "admin"
+    if preview_brief:
+        mode = "draft"
+    elif group and response == "existing_brief" and mode == "draft":
+        mode = "read"
+    intent = request.get("intent") or ("project" if preview_brief or mode in ("confirm","revise") else facts["intent"])
     if intent == "knowledge" and mode not in ("read", "clarify"):
         mode = "clarify"
         facts["clarification"] = "当前知识问答角色只提供查询。请在项目 PM 会话中提交这项操作。"
-    response = facts.pop("group_response", None)
     mentions = facts.pop("mention_evidence", "")
     private_clause = facts.pop("personal_source_evidence", "")
     plan = dict(facts, intent=intent, mode=mode, actions=[])
@@ -216,14 +225,25 @@ A group question or report is intended for the group by default. Build it using 
             plan["group_reply"]["mention_evidence"] = mentions
     if mode not in ("draft", "execute"):
         return plan
+    if preview_brief:
+        # This response is one report preview. Its filing date, literal title and requested
+        # content still come from the authorized user's words in the action-planning step.
+        catalog = [item for item in catalog if item["name"] == "briefing_save"]
+        if not catalog:
+            raise PlanProtocolError("missing briefing preview contract")
     system = (SYSTEM + "\nThe separately classified mode must be " + mode +
               ". Report arguments via report_plan. If mode is draft, include the proposed future tool shape "
               "even though executing it is forbidden. For explicit UI intent, honor this role selector. "
               "The catalog's selector and literal arrays are grounded inputs in fields. The content array lists "
               "fields that may be produced as free content. Put their names in generate when composing a new "
               "document; do not also put placeholders in fields. Write contracts: " + json.dumps(catalog, ensure_ascii=False))
+    schema = plan_schema(catalog, mode)
+    if preview_brief:
+        schema["properties"]["actions"]["maxItems"] = 1
     actions = tool_input(cfg, http, deadline, system, json.dumps(request, ensure_ascii=False),
-                         "report_plan", plan_schema(catalog, mode), 4096)
+                         "report_plan", schema, 4096)
+    if preview_brief and len(actions["actions"]) != 1:
+        raise PlanProtocolError("expected one briefing preview")
     contracts = {c["name"]:c for c in catalog}
     for action in actions["actions"]:
         normalize_action(action, contracts, server_fields)
