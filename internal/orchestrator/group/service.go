@@ -172,7 +172,7 @@ func (s *Service) authorize(ctx context.Context, tx pgx.Tx, id string) (work, er
 		if w.groupSources() {
 			w.Prompt += "\n本轮向全群展示答复。使用本群可见的工具目录，按实际取得的资料陈述事实。查询时间范围时先核对项目业务日期，再按日期检索本群消息。"
 			if w.Plan.Mode == "draft" && singleBrief(w.Plan) {
-				w.Prompt += "简报说明实际覆盖的日期、资料和已查证的进展、风险、待跟进事项。"
+				w.Prompt += "整理项目整体简报时同时读取 task_board_get 和本期原始群消息，用户另行限定来源时遵从其要求。按事项写给群同事，直接交代结果或受阻原因。普通问询与机器人回执不算进展。没有可核实的业务变化时，一句话说明。群正文使用纯文本，在标题交代日期，省略取证流水。"
 			}
 		}
 	}

@@ -115,6 +115,10 @@ func (s *Service) groupReplyText(ctx context.Context, tx pgx.Tx, w work, answer 
 		return fmt.Sprintf("%s\n本次已提交 %d 项业务操作。", w.signature(), n), nil
 	}
 	if w.Role != "management-pm" && g.Scope != "personal" && !g.PrivateSources && (w.Plan.Mode == "read" || w.Plan.Mode == "clarify" || w.Plan.Mode == "draft") {
+		if w.Plan.Mode == "draft" && singleBrief(w.Plan) {
+			// Feishu sends this as plain text. The stored proposal retains its Markdown title.
+			answer = strings.Replace(answer, w.signature()+"\n# ", w.signature()+"\n", 1)
+		}
 		return answer, nil
 	}
 	return w.signature() + "\n这次答复涉及本群可见范围以外的资料。你可以在项目工作台的 Bot 对话中查看详情。", nil

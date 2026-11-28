@@ -187,7 +187,7 @@ func (s *Service) projectTool(ctx context.Context, c projectCall) (json.RawMessa
 			c.Args = args
 			var val any
 			if readName == groupBoardRead {
-				val, err = s.groupBoardProof(ctx, tx, w.Actor, w.Scope.ProjectID, c.Args.String("chat_id"))
+				val, err = s.groupBoardProof(ctx, tx, w.Actor, w.Scope.ProjectID, c.Args)
 			} else {
 				val, err = s.Projects.RunTool(ctx, tx, w.Actor, w.Scope.ProjectID, readName, c.Args)
 			}
@@ -358,7 +358,7 @@ func (s *Service) verifyWorkReads(ctx context.Context, tx pgx.Tx, workID string,
 		}
 		var val any
 		if r.Name == groupBoardRead {
-			val, err = s.groupBoardProof(ctx, tx, actor, projectID, r.Args.String("chat_id"))
+			val, err = s.groupBoardProof(ctx, tx, actor, projectID, r.Args)
 		} else if r.Name == "delegation_status" {
 			val, err = delegationStatus(ctx, tx, actor, r.Args.String("parent_work"))
 		} else if r.Name == "visible_projects" {
@@ -400,7 +400,7 @@ func (s *Service) allowedTools(ctx context.Context, tx pgx.Tx, w work) ([]pmtool
 	for _, t := range pmtools.RoleTools(w.Role) {
 		if w.groupSources() {
 			var ok bool
-			if t, ok = t.GroupSource(w.Plan.EvidencePeriod != nil); !ok {
+			if t, ok = t.GroupSource(); !ok {
 				continue
 			}
 		}

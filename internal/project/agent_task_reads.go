@@ -54,10 +54,8 @@ func ToolReadRecords(name string, args pmtools.Args, value any) ([]ToolRead, err
 		if !ok {
 			return nil, errUnavailable
 		}
-		if name == "chat_search_messages" {
-			args = maps.Clone(args)
-			args["read_proof"] = json.RawMessage(`"messages"`)
-		}
+		args = maps.Clone(args)
+		args["read_proof"] = json.RawMessage(`"message_origins"`)
 		return []ToolRead{{name, args, page.Receipt()}}, nil
 	case "task_business_time":
 		return []ToolRead{{name, args, businessDateProof(value)}}, nil
@@ -98,12 +96,8 @@ func (s *Service) RecheckToolRead(ctx context.Context, tx pgx.Tx, actor identity
 		return fileReferenceValue(result.(map[string]any)), nil
 	}
 	if name != candidateRead && name != feedbackRead {
-		stableMessages := name == GroupMessageRead || name == "chat_search_messages" && args.String("read_proof") == "messages"
-		if name == "chat_search_messages" && stableMessages {
-			args = maps.Clone(args)
-			delete(args, "read_proof")
-		}
-		value, err := s.RunTool(ctx, tx, actor, projectID, name, args)
+		stableMessages := name == GroupMessageRead || name == "chat_search_messages" && (args.String("read_proof") == "messages" || args.String("read_proof") == "message_origins")
+		value, err := s.runTool(ctx, tx, actor, projectID, name, args, true)
 		if err == nil && stableMessages {
 			page, ok := value.(chat.ProjectMessagePage)
 			if !ok {

@@ -54,8 +54,8 @@ VALUES('tenant','app','group-north','original',now()-interval '1 minute',now(),'
 				}
 				w.Plan.EvidencePeriod = &routing.EvidencePeriod{}
 				period, err := g.allowedTools(g.ctx, tx, w)
-				if err == nil && slices.ContainsFunc(period, func(t pmtools.Tool) bool { return t.Name == "task_board_get" }) {
-					t.Fatal("undated board exposed to a dated report")
+				if err == nil && !slices.ContainsFunc(period, func(t pmtools.Tool) bool { return t.Name == "task_board_get" }) {
+					t.Fatal("dated report cannot read the historical board")
 				}
 				return err
 			})

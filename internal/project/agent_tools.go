@@ -41,11 +41,19 @@ func ToolStatus(err error) int {
 const GroupMessageRead = "group_chat_messages"
 
 func (s *Service) RunTool(ctx context.Context, tx pgx.Tx, actor identity.Principal, projectID, name string, a pmtools.Args) (any, error) {
+	return s.runTool(ctx, tx, actor, projectID, name, a, false)
+}
+
+func (s *Service) runTool(ctx context.Context, tx pgx.Tx, actor identity.Principal, projectID, name string, a pmtools.Args, recheck bool) (any, error) {
 	catalogName, input := name, a
 	if name == GroupMessageRead {
 		catalogName = "chat_search_messages"
 		input = maps.Clone(a)
 		delete(input, "received_at")
+	}
+	if recheck && catalogName == "chat_search_messages" && a.String("read_proof") != "" {
+		input = maps.Clone(input)
+		delete(input, "read_proof")
 	}
 	t, ok := pmtools.Lookup(catalogName)
 	if !ok {
@@ -60,6 +68,36 @@ func (s *Service) RunTool(ctx context.Context, tx pgx.Tx, actor identity.Princip
 	}
 	if err = t.Validate(input); err != nil {
 		return nil, err
+	}
+	if catalogName == "chat_search_messages" {
+		from, to := a.String("date_from"), a.String("date_to")
+		term := strings.TrimSpace(a.String("q"))
+		messageID := a.String("message_id")
+		if _, exact := a["message_id"]; exact && (strings.TrimSpace(messageID) == "" || len(messageID) > 160 || a.Int("page") > chat.MaxProjectMessagePages) {
+			return nil, errInput
+		}
+		if !validReportRange(from, to) || len([]rune(term)) > 200 || (name != GroupMessageRead && messageID == "" && term == "" && (from == "" || to == "")) {
+			return nil, errInput
+		}
+		reader, ok := s.chat.(interface {
+			SearchProjectMessages(context.Context, pgx.Tx, identity.Principal, string, string, chat.ProjectMessageSearch) (any, error)
+		})
+		if !ok {
+			return nil, errUnavailable
+		}
+		loc, err := scope(actor, projectID).toolReadLocation(ctx, tx, a)
+		if err != nil {
+			return nil, err
+		}
+		filter := chat.ProjectMessageSearch{Query: term, MessageID: messageID, DateFrom: from, DateTo: to, Location: loc, Page: max(int64(1), a.Int("page")), Recheck: recheck, RecheckOrigins: recheck && a.String("read_proof") == "message_origins"}
+		if name == GroupMessageRead {
+			var cutoff time.Time
+			if json.Unmarshal(a["received_at"], &cutoff) != nil || cutoff.IsZero() {
+				return nil, errInput
+			}
+			filter.GroupCutoff = &cutoff
+		}
+		return reader.SearchProjectMessages(ctx, tx, actor, projectID, a.String("chat_id"), filter)
 	}
 	bound := *s
 	bound.mutation = tx
@@ -284,31 +322,6 @@ func (s *Service) executeTool(ctx context.Context, k taskScope, actor identity.P
 			return chatListCandidate{Assignment: link, ID: id}, nil
 		}
 		return s.visibleChats(ctx, actor, k.project)
-	case "chat_search_messages", GroupMessageRead:
-		from, to := a.String("date_from"), a.String("date_to")
-		term := strings.TrimSpace(a.String("q"))
-		if !validReportRange(from, to) || len([]rune(term)) > 200 || (name != GroupMessageRead && term == "" && (from == "" || to == "")) {
-			return nil, errInput
-		}
-		reader, ok := s.chat.(interface {
-			SearchProjectMessages(context.Context, pgx.Tx, identity.Principal, string, string, chat.ProjectMessageSearch) (any, error)
-		})
-		if !ok {
-			return nil, errUnavailable
-		}
-		loc, err := k.toolReadLocation(ctx, tx, a)
-		if err != nil {
-			return nil, err
-		}
-		filter := chat.ProjectMessageSearch{Query: term, DateFrom: from, DateTo: to, Location: loc, Page: page}
-		if name == GroupMessageRead {
-			var cutoff time.Time
-			if json.Unmarshal(a["received_at"], &cutoff) != nil || cutoff.IsZero() {
-				return nil, errInput
-			}
-			filter.GroupCutoff = &cutoff
-		}
-		return reader.SearchProjectMessages(ctx, tx, actor, k.project, a.String("chat_id"), filter)
 	case "chat_bind", "chat_unbind", "chat_set_primary":
 		id := a.String("chat_id")
 		link, err := assignment(ctx, tx, actor, id)

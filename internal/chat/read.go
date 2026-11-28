@@ -366,14 +366,21 @@ func (s *Service) getMessages(w http.ResponseWriter, r *http.Request, p identity
 
 type ProjectMessageSearch struct {
 	Query, DateFrom, DateTo string
+	MessageID               string
 	Location                *time.Location
 	Page                    int64
 	GroupCutoff             *time.Time
+	Recheck                 bool
+	RecheckOrigins          bool
 }
+
+const projectMessagePageChars = 4096
+const MaxProjectMessagePages = 32
 
 type groupMessageEvidence struct {
 	ID, Sender, SenderKind, TextDigest string
 	Sent                               time.Time
+	Origin                             string `json:",omitempty"`
 }
 
 // ProjectMessagePage exposes display snippets to the Agent. Its receipt retains the
@@ -384,6 +391,7 @@ type ProjectMessagePage struct {
 		Items               []groupMessageEvidence
 		More, PublicToGroup bool
 		Timezone            string
+		DetailPage          int64 `json:",omitempty"`
 	}
 }
 
@@ -393,8 +401,8 @@ func (p ProjectMessagePage) VisibleInGroup(id string) bool {
 }
 func (p ProjectMessagePage) Receipt() any { return p.proof }
 
-// SearchProjectMessages reports matches in the visible local index. It does
-// not assert that the index covers all upstream messages for the interval.
+// SearchProjectMessages verifies the requested group's source access even on
+// replay. Only a new search may bring a missing date range into the archive.
 func (s *Service) SearchProjectMessages(ctx context.Context, tx pgx.Tx, p identity.Principal, project, id string, filter ProjectMessageSearch) (any, error) {
 	var bound bool
 	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM project_chat_links WHERE (tenant_key,app_id,chat_id,project_id)=($1,$2,$3,$4))", s.tenant, s.app, id, project).Scan(&bound); err != nil {
@@ -407,9 +415,31 @@ func (s *Service) SearchProjectMessages(ctx context.Context, tx pgx.Tx, p identi
 	if err != nil {
 		return nil, err
 	}
+	var coverage historyCoverage
+	detail := filter.MessageID != ""
+	if !filter.Recheck && !detail {
+		coverage, err = s.coverProjectHistory(ctx, tx, id, filter)
+		if err != nil {
+			return nil, err
+		}
+		if coverage.Source == "feishu_history" {
+			// Source membership can change while collecting upstream pages.
+			member, err := s.hasMember(ctx, id, p.OpenID)
+			if err != nil {
+				return nil, err
+			}
+			if !member {
+				return nil, ErrAccessLost
+			}
+		}
+	}
 	const size = 25
+	rowOffset, textStart, textLength := (filter.Page-1)*size, int64(1), 500
+	if detail {
+		rowOffset, textStart, textLength = 0, 1+(filter.Page-1)*projectMessagePageChars, projectMessagePageChars
+	}
 	rows, err := tx.Query(ctx, `SELECT m.message_id,m.sender_id,m.sender_name,m.sender_kind,m.sent_at,m.updated_at,
- substring(m.search_text FROM greatest(1,strpos(lower(m.search_text),lower($5))-120) FOR 500),length(m.search_text)>500,
+ substring(m.search_text FROM (CASE WHEN $12='' THEN greatest(1,strpos(lower(m.search_text),lower($5))-120) ELSE $13::int END) FOR $14),length(m.search_text),
  encode(sha256(convert_to(m.search_text,'UTF8')),'hex'),aud.public
  FROM feishu_chat_messages m
  JOIN project_chat_links l ON (l.tenant_key,l.app_id,l.chat_id)=(m.tenant_key,m.app_id,m.chat_id)
@@ -420,8 +450,9 @@ func (s *Service) SearchProjectMessages(ctx context.Context, tx pgx.Tx, p identi
  AND (nullif($6,'') IS NULL OR m.sent_at >= (nullif($6,'')::date::timestamp AT TIME ZONE $8))
  AND (nullif($7,'') IS NULL OR m.sent_at < ((nullif($7,'')::date + 1)::timestamp AT TIME ZONE $8))
  AND ($11::timestamptz IS NULL OR (m.sent_at<=$11 AND aud.public))
+ AND ($12='' OR (m.message_id=$12 AND length(m.search_text)>=$13))
  ORDER BY m.sent_at DESC,m.message_id DESC LIMIT $9 OFFSET $10`, s.tenant, s.app, id, project, filter.Query,
-		filter.DateFrom, filter.DateTo, filter.Location.String(), size+1, (filter.Page-1)*size, filter.GroupCutoff)
+		filter.DateFrom, filter.DateTo, filter.Location.String(), size+1, rowOffset, filter.GroupCutoff, filter.MessageID, textStart, textLength)
 	if err != nil {
 		return nil, err
 	}
@@ -434,10 +465,17 @@ func (s *Service) SearchProjectMessages(ctx context.Context, tx pgx.Tx, p identi
 		Updated       time.Time `json:"updated_at"`
 		Text          string    `json:"text"`
 		Truncated     bool      `json:"truncated"`
+		TextChars     int64     `json:"-"`
 		TextDigest    string    `json:"-"`
 		PublicToGroup bool      `json:"-"`
+		Provenance    string    `json:"provenance,omitempty"`
 	}
-	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[snippet])
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (snippet, error) {
+		var v snippet
+		err := row.Scan(&v.ID, &v.SenderID, &v.SenderName, &v.SenderKind, &v.Sent, &v.Updated, &v.Text, &v.TextChars, &v.TextDigest, &v.PublicToGroup)
+		v.Truncated = v.TextChars >= textStart+int64(textLength)
+		return v, err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -449,13 +487,26 @@ func (s *Service) SearchProjectMessages(ctx context.Context, tx pgx.Tx, p identi
 	if more {
 		items = items[:size]
 	}
+	if (!filter.Recheck || filter.RecheckOrigins) && len(items) > 0 {
+		ids := make([]string, len(items))
+		for i := range items {
+			ids[i] = items[i].ID
+		}
+		kinds, err := s.projectMessageOrigins(ctx, tx, id, ids)
+		if err != nil {
+			return nil, err
+		}
+		for i := range items {
+			items[i].Provenance = kinds[items[i].ID]
+		}
+	}
 	var evidence []groupMessageEvidence
 	for i := range items {
 		sender := items[i].SenderID
 		if sender == "" {
 			sender = "display:" + items[i].SenderName
 		}
-		evidence = append(evidence, groupMessageEvidence{items[i].ID, sender, items[i].SenderKind, items[i].TextDigest, items[i].Sent.UTC()})
+		evidence = append(evidence, groupMessageEvidence{items[i].ID, sender, items[i].SenderKind, items[i].TextDigest, items[i].Sent.UTC(), items[i].Provenance})
 		if filter.GroupCutoff != nil {
 			items[i].SenderID = ""
 		}
@@ -467,7 +518,26 @@ func (s *Service) SearchProjectMessages(ctx context.Context, tx pgx.Tx, p identi
 		"business_timezone": filter.Location.String(), "date_from": filter.DateFrom, "date_to": filter.DateTo,
 		"page": filter.Page, "has_more": more, "items": items,
 	}
+	if detail {
+		display["scope"], display["message_id"] = "indexed_message_text", filter.MessageID
+		if len(items) == 1 {
+			display["total_chars"] = items[0].TextChars
+			more = items[0].Truncated && filter.Page < MaxProjectMessagePages
+			display["has_more"] = more
+			if more {
+				display["next_page"] = filter.Page + 1
+			}
+			if items[0].TextChars > MaxProjectMessagePages*projectMessagePageChars {
+				display["read_limit_chars"] = MaxProjectMessagePages * projectMessagePageChars
+			}
+		}
+	} else if !filter.Recheck {
+		display["history_coverage"] = coverage
+	}
 	page := ProjectMessagePage{display: display}
+	if detail {
+		page.proof.DetailPage = filter.Page
+	}
 	page.proof.Items, page.proof.More, page.proof.PublicToGroup, page.proof.Timezone = evidence, more, publicToGroup, filter.Location.String()
 	return page, nil
 }

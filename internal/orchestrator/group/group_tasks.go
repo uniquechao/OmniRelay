@@ -15,7 +15,7 @@ import (
 // Project tasks have no chat owner. A sole collaboration group or the explicitly
 // designated primary group may publish the minimal board fields. Other groups
 // may only see tasks corroborated by a currently public message in that chat.
-const openGroupTaskQuery = `WITH binding AS (
+const groupTaskBinding = `WITH binding AS (
   SELECT c.primary_group OR NOT EXISTS (SELECT FROM project_chat_assignments other
     WHERE (other.tenant_key,other.app_id,other.project_id)=($1,$2,$3) AND other.chat_id<>$4) AS board,
     g.members,g.member_names
@@ -36,13 +36,9 @@ const openGroupTaskQuery = `WITH binding AS (
   LEFT JOIN directory_people dp ON (dp.tenant_key,dp.app_id,dp.snapshot_version,dp.open_id)=($1,$2,ds.active_version,person.id)
   WHERE person.id ~ '^ou_[A-Za-z0-9_-]+$' AND coalesce(a.active,true) AND m.role IS DISTINCT FROM 'revoked'
     AND dr.resigned_at IS NULL AND dp.directory_status IS DISTINCT FROM 'resigned'
-), available AS (
-  SELECT t.display_number, CASE WHEN r.board THEN project_task_code(p.short_code,t.display_number) END AS code,
-    t.title,CASE WHEN r.board THEN t.status ELSE 'open' END AS status,r.board AND t.owner_member_id IS NOT NULL AS assigned,
-    CASE WHEN r.board OR proof.owner_seen THEN o.open_id END AS open_id,
-    CASE WHEN r.board OR proof.owner_seen THEN o.name END AS name,count(*) OVER () AS total
-  FROM binding r CROSS JOIN project_tasks t JOIN project_short_codes p USING(tenant_key,app_id,project_id)
-  LEFT JOIN project_members owner ON (owner.tenant_key,owner.app_id,owner.project_id,owner.member_id)=
+)`
+
+const groupTaskPublicJoins = ` LEFT JOIN project_members owner ON (owner.tenant_key,owner.app_id,owner.project_id,owner.member_id)=
     (t.tenant_key,t.app_id,t.project_id,t.owner_member_id)
   LEFT JOIN accounts a ON (a.tenant_key,a.app_id,a.id)=(owner.tenant_key,owner.app_id,owner.account_id) AND a.active
   LEFT JOIN owners o ON CASE WHEN owner.member_id IS NULL THEN t.owner_member_id='feishu:'||o.open_id
@@ -55,11 +51,19 @@ const openGroupTaskQuery = `WITH binding AS (
         (ts.tenant_key,ts.app_id,ts.project_id,ts.kind,ts.source_id,$5)
       WHERE NOT r.board AND (ts.tenant_key,ts.app_id,ts.project_id,ts.task_id,ts.kind)=($1,$2,$3,t.id,'message')
         AND msg.chat_id=$4 AND msg.visible_in_chat AND NOT msg.deleted AND length(trim(t.title))>0
+        AND ($7::timestamptz IS NULL OR (msg.sent_at<=$7 AND msg.updated_at<=$7))
         AND strpos(msg.search_text,t.title)>0
         AND NOT EXISTS(SELECT FROM feishu_chat_sync sync WHERE (sync.tenant_key,sync.app_id,sync.chat_id,sync.thread_id)=($1,$2,$4,'') AND sync.source_blocked)
         AND NOT EXISTS(SELECT FROM feishu_candidate_event_owners e WHERE (e.tenant_key,e.app_id,e.source_id)=($1,$2,msg.message_id) AND e.run_id IS NOT NULL)
       ORDER BY owner_seen DESC NULLS LAST LIMIT 1
-  ) proof ON true
+  ) proof ON true `
+
+const openGroupTaskQuery = groupTaskBinding + `, available AS (
+  SELECT t.display_number, CASE WHEN r.board THEN project_task_code(p.short_code,t.display_number) END AS code,
+    t.title,CASE WHEN r.board THEN t.status ELSE 'open' END AS status,r.board AND t.owner_member_id IS NOT NULL AS assigned,
+    CASE WHEN r.board OR proof.owner_seen THEN o.open_id END AS open_id,
+    CASE WHEN r.board OR proof.owner_seen THEN o.name END AS name,count(*) OVER () AS total
+  FROM binding r CROSS JOIN project_tasks t JOIN project_short_codes p USING(tenant_key,app_id,project_id) ` + groupTaskPublicJoins + `
   WHERE (t.tenant_key,t.app_id,t.project_id)=($1,$2,$3) AND t.deleted_at IS NULL
     AND t.status IN ('todo','in_progress','blocked') AND (r.board OR proof.seen)
 )
@@ -83,7 +87,7 @@ func (s *Service) openGroupTasks(ctx context.Context, tx pgx.Tx, w work, mention
 	if e.Mode != GroupReply || e.Tenant != s.Tenant || e.App != s.App || e.Project == "" || e.Chat == "" || e.Project != w.Scope.ProjectID || w.Actor.AccountID == "" {
 		return GroupReplyBody{}, access.ErrForbidden
 	}
-	rows, err := tx.Query(ctx, openGroupTaskQuery, e.Tenant, e.App, e.Project, e.Chat, w.Actor.AccountID, e.Message)
+	rows, err := tx.Query(ctx, openGroupTaskQuery, e.Tenant, e.App, e.Project, e.Chat, w.Actor.AccountID, e.Message, nil)
 	if err != nil {
 		return GroupReplyBody{}, err
 	}

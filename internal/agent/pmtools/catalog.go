@@ -24,7 +24,7 @@ var catalog = []Tool{
 	{"member_candidates", "按姓名或账号搜索可添加的启用账号", "project.settings", false, false, "q page"},
 	{"member_remove", "按会籍版本移除项目成员", "project.settings", true, false, "!account_id !generation"},
 	{"chat_list", "列出本人可见的绑定群和主群版本", "project.read", false, true, "candidate_chat_id"},
-	{"chat_search_messages", "检索本人可见的已绑定项目群。传关键词 q 或完整 date_from、date_to（YYYY-MM-DD，含首尾业务日），两者可组合。按项目时区过滤已索引消息，返回群、消息 ID、时间、发言人和命中片段。has_more 为真时继续翻页", "project.read", false, true, "!chat_id q date_from date_to business_timezone page"},
+	{"chat_search_messages", "检索本人可见的已绑定项目群。传关键词 q 或完整 date_from、date_to（YYYY-MM-DD，含首尾业务日），两者可组合。按项目时区返回消息、发言人、片段和 history_coverage。verified 表示已核对应用可见的主时间线，未覆盖时如实说明。has_more 为真时继续翻页。provenance 标识已登记的项目 Agent 指令与回复。列表摘要每条 500 字；需要核对正文时传相同 chat_id、message_id 和 page，从第 1 页按 next_page 翻读，每页 4096 字。read_limit_chars 表示超过可读取总量。", "project.read", false, true, "!chat_id message_id q date_from date_to business_timezone page"},
 	{"chat_bind", "绑定已获来源授权且尚未归属其他项目的群", "project.settings", true, false, "!chat_id !expected_version"},
 	{"chat_unbind", "按绑定版本解绑本项目群", "project.settings", true, false, "!chat_id !expected_version"},
 	{"chat_set_primary", "按绑定版本和主群版本指定项目主群", "project.settings", true, false, "!chat_id !expected_version !primary_version"},
@@ -106,18 +106,15 @@ func (t Tool) FieldNames() []string {
 }
 
 // GroupSource narrows an already enabled role capability to its group-facing contract.
-func (t Tool) GroupSource(hasPeriod bool) (Tool, bool) {
+func (t Tool) GroupSource() (Tool, bool) {
 	switch t.Name {
 	case "chat_search_messages":
-		t.Description = "读取当前群截至提问时的公开消息。按期间列出无需关键词；可用 q、date_from、date_to、page 筛选，has_more 为真时继续翻页。"
-		t.fields = "chat_id q date_from date_to page"
+		t.Description = "读取当前群截至提问时的公开消息。期间检索无需关键词；可用 q、date_from、date_to、page。长消息列表仅含 500 字，用同一工具传 message_id 读正文，从第 1 页按 next_page 翻读，每页 4096 字；read_limit_chars 表示超过可读取总量。has_more 为真时继续翻页。history_coverage 说明飞书应用可读群时间线的覆盖；仅 verified 表示核对完此期间。provenance=project_agent_request 或 project_agent_reply 表示项目 Agent 的指令或回执，编写项目进展时请以实际讨论和业务事件为依据。"
+		t.fields = "chat_id message_id q date_from date_to page"
 	case "task_business_time":
 	case "task_board_get":
-		if hasPeriod {
-			return Tool{}, false
-		}
-		t.Description = "读取当前群可公开的未完成正式任务摘要。"
-		t.fields = ""
+		t.Description = "读取本群可公开的正式任务看板。返回截至期间末或提问时的快照，以及期间内有记录的创建和变更；快照不等同于当期进展。从第 1 页开始，has_more 为真时传 next_page 继续读取。"
+		t.fields = "page"
 	default:
 		return Tool{}, false
 	}

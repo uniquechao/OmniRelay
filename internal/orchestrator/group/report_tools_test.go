@@ -96,6 +96,13 @@ func TestBoundReportSourcesAndReplay(t *testing.T) {
 	}
 	call("chat_search_messages", `{"chat_id":"week-group","date_from":"2026-11-23","date_to":"2026-12-01"}`, 400)
 	call("chat_search_messages", `{"chat_id":"week-group","q":"关键词","date_from":"invalid"}`, 400)
+	if got := call("chat_search_messages", `{"chat_id":"week-group","message_id":"end"}`, 200); !strings.Contains(got, "关键词end") {
+		t.Fatal("missing in-period message detail", got)
+	}
+	if got := call("chat_search_messages", `{"chat_id":"week-group","message_id":"late"}`, 200); !strings.Contains(got, `"items":[]`) {
+		t.Fatal("detail escaped the evidence period", got)
+	}
+	call("chat_search_messages", `{"chat_id":"week-group","message_id":"end","page":33}`, 400)
 	files := call("file_search", `{"category":"minutes"}`, 200)
 	if !strings.Contains(files, "document:inside") || strings.Contains(files, "document:override") {
 		t.Fatal(files)
