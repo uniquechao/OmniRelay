@@ -34,6 +34,7 @@ export function ProjectFollow({row}:{row:ProjectRow}) {
       ui.toast('error','关注状态更新失败，请重试。');
     } finally {setBusy(false);}
   }
+  if (row.followed === undefined) return null;
   return <button type="button" className="button project-follow" aria-label={'关注项目 '+row.name} aria-pressed={followed}
     aria-disabled={busy} title={followed?'取消关注':'关注项目'} onClick={toggle}>{followed?'已关注':'关注'}</button>;
 }

@@ -33,8 +33,9 @@ var (
 	errInvalidInput      = errors.New("invalid request")
 )
 
-// ProjectAccess comes from the current authoritative project membership and capabilities.
+// ProjectAccess distinguishes formal membership from organization-wide management.
 type ProjectAccess struct {
+	SystemAdmin  bool
 	Member       bool
 	Manager      bool
 	CanAssign    bool
@@ -46,6 +47,8 @@ type ProjectAccess struct {
 	// Delegated administration requires a nonempty generation from the authority.
 	MembershipGeneration string
 }
+
+func (g ProjectAccess) CanEnter() bool { return g.Member || g.SystemAdmin }
 
 // ProjectAccessResolver checks current formal project access for a verified account.
 type ProjectAccessResolver interface {
@@ -208,7 +211,7 @@ func (s *Service) check(ctx context.Context, db queryer, p identity.Principal, a
 		return false, nil
 	}
 	access, err := s.ProjectGrant(ctx, db, p, projectID)
-	if err != nil || !access.Member {
+	if err != nil || !access.CanEnter() {
 		return false, err
 	}
 	switch action {
@@ -221,7 +224,7 @@ func (s *Service) check(ctx context.Context, db queryer, p identity.Principal, a
 	case "project.settings":
 		return access.Manager || slices.Contains(roles, RoleSystemAdmin) || (delegatedGeneration != "" && access.MembershipGeneration == delegatedGeneration), nil
 	default:
-		return access.Manager, nil
+		return access.Manager || access.SystemAdmin, nil
 	}
 }
 
@@ -296,7 +299,7 @@ func platformAllowed(roles []string, action string) bool {
 }
 
 func (s *Service) ProjectGrant(ctx context.Context, db queryer, p identity.Principal, projectID string) (ProjectAccess, error) {
-	if s.ProjectAccess == nil || !validIdentifier(projectID) {
+	if !s.inScope(p) || s.ProjectAccess == nil || !validIdentifier(projectID) {
 		return ProjectAccess{}, nil
 	}
 	if _, local := s.ProjectAccess.(LocalProjects); local {

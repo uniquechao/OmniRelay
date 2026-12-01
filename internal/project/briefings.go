@@ -57,7 +57,7 @@ func (s *Service) generate(ctx context.Context, actor identity.Principal, id, da
 	err = s.pool.QueryRow(ctx, `INSERT INTO project_briefing_runs
 		(tenant_key,app_id,project_id,business_date,account_id,target_chat_id,settings_version,source_revision,visible_submissions)
 		SELECT $1,$2,$3,$4::text::date,$5,nullif($6,''),$7,$8,$9
-		WHERE EXISTS(SELECT 1 FROM accounts WHERE (tenant_key,app_id,id,open_id)=($1,$2,$5,$10) AND active)
+		WHERE EXISTS(SELECT 1 FROM accounts WHERE (tenant_key,app_id,id)=($1,$2,$5) AND open_id IS NOT DISTINCT FROM nullif($10,'') AND active)
 		AND coalesce((SELECT version FROM project_relay_settings WHERE (tenant_key,app_id,project_id)=($1,$2,$3)),0)=$7
 		AND NOT EXISTS(SELECT 1 FROM project_profiles WHERE (tenant_key,app_id,project_id)=($1,$2,$3) AND status IN ('paused','archived'))
 		ON CONFLICT (tenant_key,app_id,project_id,business_date) DO NOTHING

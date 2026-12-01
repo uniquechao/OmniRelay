@@ -138,12 +138,12 @@ func (s *Service) setSettings(ctx context.Context, actor identity.Principal, id 
 		stmt := `UPDATE project_relay_settings SET target_chat_id=nullif($4,''),timezone=$5,local_time=$6,
 			plan_enabled=$7,public_submission_count=$8,version=version+1
 			WHERE (tenant_key,app_id,project_id,version)=($1,$2,$3,$9)
-			AND EXISTS(SELECT 1 FROM accounts WHERE (tenant_key,app_id,id,open_id)=($1,$2,$10,$11) AND active)
+			AND EXISTS(SELECT 1 FROM accounts WHERE (tenant_key,app_id,id)=($1,$2,$10) AND open_id IS NOT DISTINCT FROM nullif($11,'') AND active)
 			RETURNING version`
 		if cfg.Version == 0 {
 			stmt = `INSERT INTO project_relay_settings (` + columns + `)
 				SELECT $1,$2,$3,nullif($4,''),$5,$6,$7,$8,$9::bigint+1
-				WHERE EXISTS(SELECT 1 FROM accounts WHERE (tenant_key,app_id,id,open_id)=($1,$2,$10,$11) AND active)
+				WHERE EXISTS(SELECT 1 FROM accounts WHERE (tenant_key,app_id,id)=($1,$2,$10) AND open_id IS NOT DISTINCT FROM nullif($11,'') AND active)
 				ON CONFLICT (tenant_key,app_id,project_id) DO NOTHING RETURNING version`
 		}
 		err := tx.QueryRow(ctx, stmt, actor.TenantKey, actor.AppID, id, cfg.Target, cfg.Timezone,

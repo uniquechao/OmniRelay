@@ -7,7 +7,7 @@ import (
 
 type directoryProject struct {
 	Project
-	Followed bool `json:"followed"`
+	Followed *bool `json:"followed,omitempty"`
 }
 
 type ProjectPage struct {

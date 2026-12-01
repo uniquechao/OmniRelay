@@ -56,6 +56,10 @@ func TestTaskTwoAccountBrowser(t *testing.T) {
 	}
 }
 
+func TestOrganizationAdminProjectBrowser(t *testing.T) {
+	runProjectBrowser(t, "organization_admin_project_browser", "tests/integration/organization_admin_project.mjs")
+}
+
 func TestProjectMemberTaskCRUDBrowser(t *testing.T) {
 	runProjectBrowser(t, "member_task_crud_browser", "tests/integration/project_member_task_crud.mjs")
 }
@@ -133,6 +137,11 @@ func runProjectBrowser(t *testing.T, schema, script string) {
 	}
 	if err := roles.Bootstrap(t.Context(), "manager"); err != nil {
 		t.Fatal(err)
+	}
+	if schema == "organization_admin_project_browser" {
+		if _, err := roles.CreateLocalAdmin(t.Context(), password); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if schema == "task_board_replica_browser" {
 		_, err := pool.Exec(t.Context(), `INSERT INTO project_daily_briefs(tenant_key,app_id,project_id,business_date,title,body,version,updated_by) VALUES

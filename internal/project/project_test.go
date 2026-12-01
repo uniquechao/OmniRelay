@@ -294,6 +294,9 @@ func TestProjectHTTPReadOnlyCheckAndBriefingBoundary(t *testing.T) {
 		t.Fatal("changed target was sent")
 	}
 	exec(`UPDATE project_members SET role='revoked' WHERE project_id='allowed' AND account_id='relay-user'`)
+	request("GET", "/allowed/docs", "", 200)
+	request("GET", "/allowed/files", "", 200)
+	exec(`UPDATE role_grants SET revoked_at=now() WHERE account_id='relay-user' AND role='system_admin'`)
 	request("GET", "/allowed/docs", "", 404)
 	request("GET", "/allowed/files", "", 404)
 }

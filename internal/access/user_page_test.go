@@ -77,3 +77,49 @@ func TestUserPageSnapshot(t *testing.T) {
 		t.Fatal(fmt.Sprint(p))
 	}
 }
+
+func TestAdminSeesDelegatedProjectRolesWithoutJoining(t *testing.T) {
+	ctx, pool := testPool(t)
+	service := New(pool, "tenant", "app")
+	service.ProjectAccess = LocalProjects{Pool: pool}
+	if err := service.Bootstrap(ctx, "ou_admin"); err != nil {
+		t.Fatal(err)
+	}
+	admin := principal(t, ctx, pool, "tenant", "app", "ou_admin")
+	target := addAccount(t, ctx, pool, "tenant", "app", "ou_member")
+	_, err := pool.Exec(ctx, `INSERT INTO project_members(tenant_key,app_id,project_id,account_id,member_id,role)
+		VALUES ('tenant','app','team',$1,'member','member')`, target.AccountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.grantRole(ctx, admin, grantRequest{ProjectID: "team", AccountID: target.AccountID, Role: RoleProjectAdmin}); err != nil {
+		t.Fatal(err)
+	}
+	mux := testMux(service, admin)
+	get := func(path string, result any) {
+		t.Helper()
+		response := request(mux, "GET", "/api/v1/system/"+path, admin, "")
+		assertStatus(t, response, 200)
+		if err := json.Unmarshal(response.Body.Bytes(), result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var projects struct {
+		CanDelegate bool
+		Items       []struct{ ID, Grant string }
+	}
+	get("accounts/"+target.AccountID+"/projects", &projects)
+	if !projects.CanDelegate || len(projects.Items) != 1 || projects.Items[0].ID != "team" || projects.Items[0].Grant == "" {
+		t.Fatalf("delegation options: %+v", projects)
+	}
+	var counts map[string]int
+	get("role-counts", &counts)
+	if counts[RoleProjectAdmin] != 1 {
+		t.Fatalf("role counts: %v", counts)
+	}
+	var people struct{ Items []struct{ ID string } }
+	get("user-page?limit=10&offset=0&q="+url.QueryEscape("项目管理员"), &people)
+	if len(people.Items) != 1 || people.Items[0].ID != target.AccountID {
+		t.Fatalf("role search: %+v", people)
+	}
+}

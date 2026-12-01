@@ -393,7 +393,7 @@ func (s *Service) readBoard(_ http.ResponseWriter, r *http.Request, actor identi
 	if err != nil {
 		return nil, err
 	}
-	if !grant.Member {
+	if !grant.CanEnter() {
 		return nil, errDenied
 	}
 	board.CanComment = grant.CanComment
@@ -433,7 +433,7 @@ func (s *Service) taskActions(_ http.ResponseWriter, r *http.Request, a identity
 	if err != nil {
 		return nil, err
 	}
-	if !g.Member {
+	if !g.CanEnter() {
 		return nil, errDenied
 	}
 	own := ownTask(t, g.MemberID)

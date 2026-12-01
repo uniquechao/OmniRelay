@@ -66,7 +66,7 @@ func TestPersonalProjectFollows(t *testing.T) {
 	check("legacy")
 	var page ProjectPage
 	request("GET", "projects?q=legacy", 200, &page)
-	if len(page.Items) != 1 || !page.Items[0].Followed {
+	if len(page.Items) != 1 || page.Items[0].Followed == nil || !*page.Items[0].Followed {
 		t.Fatal(page.Items)
 	}
 	var overview struct {
@@ -75,7 +75,7 @@ func TestPersonalProjectFollows(t *testing.T) {
 		}
 	}
 	request("GET", "projects/legacy/overview", 200, &overview)
-	if !overview.Data.Workspace.Project.Followed {
+	if overview.Data.Workspace.Project.Followed == nil || !*overview.Data.Workspace.Project.Followed {
 		t.Fatal("overview missing follow state")
 	}
 	actor = identity.Principal{TenantKey: "tenant", AppID: "app", AccountID: "other", OpenID: "ou_other"}

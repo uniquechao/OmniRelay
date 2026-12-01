@@ -50,7 +50,7 @@ func ownTask(task storedTask, member string) bool {
 }
 
 func canUpdateProgress(t storedTask, g access.ProjectAccess) bool {
-	return g.Member && (g.CanAssign || g.CanUpdateOwn && ownTask(t, g.MemberID) && t.Status != "cancelled" && t.Status != "done")
+	return g.CanEnter() && (g.CanAssign || g.CanUpdateOwn && ownTask(t, g.MemberID) && t.Status != "cancelled" && t.Status != "done")
 }
 
 // 成员、标签由当前项目目录确认；里程碑由本地复合外键约束。
@@ -170,7 +170,7 @@ func (s *Service) saveTaskInput(ctx context.Context, k taskScope, id string, a i
 				return err
 			}
 		}
-		if !grant.Member {
+		if !grant.CanEnter() {
 			return errDenied
 		}
 		if !grant.CanAssign {

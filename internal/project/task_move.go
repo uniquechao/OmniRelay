@@ -54,7 +54,7 @@ func (s *Service) applyMove(ctx context.Context, k taskScope, actor identity.Pri
 		if err != nil {
 			return err
 		}
-		if !grant.Member || !grant.CanAssign && !(grant.CanUpdateOwn && ownTask(task, grant.MemberID)) {
+		if !grant.CanEnter() || !grant.CanAssign && !(grant.CanUpdateOwn && ownTask(task, grant.MemberID)) {
 			return errDenied
 		}
 		result, err = k.command(ctx, tx, actor, in.RequestKey, []any{id, in}, func() (any, error) {

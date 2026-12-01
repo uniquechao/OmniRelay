@@ -33,7 +33,7 @@ var roleCatalog = map[string]roleDefinition{
 	},
 	RoleSystemAdmin: {
 		ID: RoleSystemAdmin, Name: "系统管理员", Scope: "system", Grantable: true,
-		actions: systemActions,
+		Permissions: []string{"管理本组织全部项目"}, actions: systemActions,
 	},
 	RoleSystemOperator: {
 		ID: RoleSystemOperator, Name: "系统运维者", Scope: "system", Grantable: true,

@@ -59,6 +59,14 @@ func (s *Service) runTool(ctx context.Context, tx pgx.Tx, actor identity.Princip
 	if !ok {
 		return nil, errInput
 	}
+	// Project PM work is bound to a formal member and their membership generation.
+	grant, err := s.roles.ProjectGrant(ctx, tx, actor, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if !grant.Member {
+		return nil, errDenied
+	}
 	allowed, err := s.roles.CheckInOrganizationMutation(ctx, tx, actor, t.Action, projectID)
 	if err != nil {
 		return nil, err

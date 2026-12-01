@@ -161,10 +161,18 @@ func (s *Service) changeMember(ctx context.Context, k taskScope, a identity.Prin
 			action = "project.delegate"
 		}
 		if managers == 0 {
-			if in.Role != "manager" {
-				return errDenied
+			if in.Role == "manager" {
+				action, project = "role.manage", ""
+			} else {
+				// Legacy projects may have no designated manager yet.
+				grant, err := s.roles.ProjectGrant(ctx, tx, a, k.project)
+				if err != nil {
+					return err
+				}
+				if !grant.SystemAdmin {
+					return errDenied
+				}
 			}
-			action, project = "role.manage", ""
 		}
 		ok, err := s.roles.CheckInOrganizationMutation(ctx, tx, a, action, project)
 		if err != nil {

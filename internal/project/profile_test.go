@@ -208,4 +208,49 @@ func TestProjectProfileLifecycle(t *testing.T) {
 		Scan(&actions); err != nil || strings.Join(actions, ",") != "project.create:1,project.profile.update:2,project.archive:3" {
 		t.Fatalf("项目审计：%v，错误 %v", actions, err)
 	}
+	t.Run("local administrator without project membership", func(t *testing.T) {
+		localID, err := roles.CreateLocalAdmin(ctx, "local-admin-test-password")
+		if err != nil {
+			t.Fatal(err)
+		}
+		actor = identity.Principal{TenantKey: "tenant", AppID: "app", AccountID: localID}
+		exec(`INSERT INTO project_profiles(tenant_key,app_id,project_id,name,status,version) VALUES
+			('other','app','foreign-tenant','外部组织','active',1),
+			('tenant','other','foreign-app','其他应用','active',1)`)
+		for _, status := range projectStatuses {
+			exec(`INSERT INTO project_profiles(tenant_key,app_id,project_id,name,status,version)
+				VALUES('tenant','app',$1,$1,$2,1)`, "stage-"+status, status)
+		}
+		checkJSON(request("GET", "?q=stage-", "", 200), `"total":6`)
+		for _, status := range projectStatuses {
+			checkJSON(request("GET", "?q=stage-&status="+status, "", 200), `"total":1`, `"id":"stage-`+status+`"`)
+		}
+		checkJSON(request("GET", "?q=foreign", "", 200), `"total":0`)
+		for _, id := range []string{"foreign-tenant", "foreign-app", "unknown"} {
+			request("GET", "/"+id+"/overview", "", 404)
+			request("PUT", "/"+id+"/profile", `{"name":"越界","status":"active","expected_version":0}`, 404)
+		}
+		checkJSON(request("GET", path+"/overview", "", 200), `"status":"archived"`, `"can_manage_profile":false`)
+		request("PUT", path+"/profile", `{"name":"归档编辑","status":"active","expected_version":3}`, 409)
+		request("PUT", "/stage-planned/members/reader/access", `{"role":"member","member_id":"reader"}`, 200)
+		checkJSON(request("GET", "/older/members", "", 200), `"total":1`, `"can_manage":true`, `"can_delegate":true`)
+		request("PUT", "/older/members/reader/access", `{"role":"member","member_id":"reader"}`, 200)
+		checkJSON(request("GET", "/older/board", "", 200), `"can_assign":true`, `"can_create":true`, `"member_id":""`)
+		request("POST", "/older/tasks", `{"title":"验收任务","owner_member_id":"reader","request_key":"admin-task"}`, 200)
+		request("PUT", "/older/profile", `{"name":"调整项目","status":"active","expected_version":1}`, 200)
+		request("PUT", "/older/feishu/settings", `{"timezone":"UTC","local_time":"17:00","version":0}`, 200)
+		var member, audited bool
+		err = pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM project_members WHERE account_id=$1),
+			EXISTS(SELECT FROM audit_events WHERE actor_account_id=$1 AND resource_id='older' AND action='project.profile.update')`, localID).Scan(&member, &audited)
+		if err != nil || member || !audited {
+			t.Fatalf("membership=%t audited=%t error=%v", member, audited, err)
+		}
+		exec(`UPDATE accounts SET active=false WHERE id=$1`, localID)
+		checkJSON(request("GET", "", "", 200), `"total":0`)
+		request("GET", "/older/overview", "", 404)
+		exec(`UPDATE accounts SET active=true WHERE id=$1`, localID)
+		exec(`UPDATE role_grants SET revoked_at=now() WHERE account_id=$1`, localID)
+		checkJSON(request("GET", "", "", 200), `"total":0`)
+		request("PUT", "/older/profile", `{"name":"撤权后编辑","status":"active","expected_version":2}`, 404)
+	})
 }
