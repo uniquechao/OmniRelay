@@ -93,7 +93,8 @@ declare global {
     signal?.addEventListener('abort',() => { editor.off('text-change',sync); editor.disable(); editor.scroll.observer.disconnect(); },{once:true});
   }
 
-  export function markdownView() {
+  export function markdownView(sourceToggle=true) {
+    if(!sourceToggle)return '<div class="markdown-view markdown-view-plain"><div class="markdown-document" data-markdown-rendered></div></div>';
     return `<div class="markdown-view" data-markdown>
       <div class="markdown-options" role="group" aria-label="Markdown 显示模式">
         <button class="button" type="button" data-markdown-mode="rendered" aria-pressed="true">渲染</button>
@@ -107,8 +108,9 @@ declare global {
   export function mountMarkdown(root:Element, source:string) {
     const rendered = root.querySelector<HTMLElement>('[data-markdown-rendered]');
     const original = root.querySelector<HTMLElement>('[data-markdown-source]');
-    if(!rendered || !original?.firstElementChild)throw new Error('Markdown 控件缺失');
+    if(!rendered)throw new Error('Markdown 控件缺失');
     rendered.innerHTML = renderer().render(source);
+    if(!original?.firstElementChild)return;
     original.firstElementChild.innerHTML = highlight(source,'markdown');
     const buttons = [...root.querySelectorAll<HTMLButtonElement>('[data-markdown-mode]')];
     buttons.forEach(button => button.addEventListener('click',() => {

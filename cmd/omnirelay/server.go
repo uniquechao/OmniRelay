@@ -22,6 +22,7 @@ import (
 	"github.com/uniquechao/OmniRelay/internal/routing"
 	"github.com/uniquechao/OmniRelay/internal/store/postgres"
 	"github.com/uniquechao/OmniRelay/internal/system"
+	"github.com/uniquechao/OmniRelay/internal/timesheet"
 	"github.com/uniquechao/OmniRelay/internal/webui"
 	"github.com/uniquechao/OmniRelay/migrations"
 )
@@ -95,6 +96,33 @@ func newBackendWithIntegrations(ctx context.Context, pool *pgxpool.Pool, cfg con
 	projectService.ConfigureFiles(fileService)
 	workers := &backendWorkers{directory: directoryService, bot: system.New(botStore, check)}
 	mux := http.NewServeMux()
+	timesheets, err := timesheet.New(pool, roles, cfg.timesheetCalendar)
+	if err != nil {
+		return nil, nil, err
+	}
+	timesheets.Register(mux, identityService.Authenticate)
+	if cfg.botSendEnabled && cfg.appSecret != "" {
+		reminders := timesheet.Reminders{
+			Service: timesheets, Tenant: cfg.tenantKey, App: cfg.appID, Origin: cfg.publicOrigin,
+			Bot: func(ctx context.Context) (string, error) {
+				status, err := botStore.Status(ctx)
+				if err != nil || !status.Enabled {
+					return "", err
+				}
+				token, issue := check.TenantToken(ctx)
+				if issue != "" {
+					return "", errors.New("timesheet reminder tenant token unavailable")
+				}
+				info, issue := check.BotInfo(ctx, token)
+				if issue != "" {
+					return "", errors.New("timesheet reminder bot identity unavailable")
+				}
+				return info.OpenID, nil
+			},
+			Send: chatSource.NotifyCard,
+		}
+		workers.timesheetReminders = reminders.Run
+	}
 	registerDSHBot(mux, cfg.publicOrigin, identityService, roles)
 	workers.groupAgent, err = groupWorker(pool, cfg, roles, chatSource, mux, identityService, botStore, projectService, workers.bot, chatService)
 	if err != nil {
@@ -180,12 +208,13 @@ func newBackendWithIntegrations(ctx context.Context, pool *pgxpool.Pool, cfg con
 }
 
 type backendWorkers struct {
-	directory  *directory.Service
-	bot        *system.Service
-	connection func(context.Context)
-	groupAgent func(context.Context)
-	chat       *chat.Service
-	files      *drive.Service
+	directory          *directory.Service
+	bot                *system.Service
+	connection         func(context.Context)
+	groupAgent         func(context.Context)
+	chat               *chat.Service
+	files              *drive.Service
+	timesheetReminders func(context.Context)
 }
 
 func (w *backendWorkers) Run(ctx context.Context) {
@@ -205,6 +234,9 @@ func (w *backendWorkers) Run(ctx context.Context) {
 	}
 	if w.connection != nil {
 		running.Go(func() { w.connection(ctx) })
+	}
+	if w.timesheetReminders != nil {
+		running.Go(func() { w.timesheetReminders(ctx) })
 	}
 	running.Wait()
 }

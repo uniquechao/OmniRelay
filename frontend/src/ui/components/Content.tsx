@@ -37,11 +37,11 @@ export function RichText({name,label,initial,onChange}: {name:string;label:strin
   },[id,name,label,initial]);
   return <div ref={ref}/>;
 }
-export function Markdown({source}: {source:string}) {
+export function Markdown({source,renderedOnly=false}: {source:string;renderedOnly?:boolean}) {
   const ref=useContent(host=>{
     const api=content;
-    host.innerHTML=api.markdownView();
+    host.innerHTML=api.markdownView(!renderedOnly);
     api.mountMarkdown(host.firstElementChild!,source);
-  },[source]);
+  },[source,renderedOnly]);
   return <div ref={ref}/>;
 }

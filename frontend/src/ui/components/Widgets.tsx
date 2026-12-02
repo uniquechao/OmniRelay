@@ -4,22 +4,22 @@ import {Button, Icon} from './Elements';
 import {ui, useWidget, useLatest, type DialogOptions, type Choice, type Department, type Selection, type Person} from './runtime';
 
 type DialogProps = Omit<DialogOptions,'body'> & {children: ReactNode; confirmDisabled?: boolean};
-export function Dialog({children,title,description,variant,tone,confirm,drawer,confirmDisabled=false,...handlers}: DialogProps) {
+export function Dialog({children,title,description,variant,tone,confirm,drawer,extraActions,confirmDisabled=false,...handlers}: DialogProps) {
   const latest = useLatest(handlers);
   const [host,setHost] = useState<Element | null>(null);
   useLayoutEffect(()=>{
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     let active=true;
-    const dialog=ui.openDialog({title,description,variant,tone,confirm,drawer,body:'<div data-react-body></div>',
+    const dialog=ui.openDialog({title,description,variant,tone,confirm,drawer,extraActions,body:'<div data-react-body></div>',
       isDirty:form=>latest.current.isDirty?.(form) ?? false,
       onSubmit:(form,submitter)=>latest.current.onSubmit?.(form,submitter),
       onClose:confirmed=>{ if(active) latest.current.onClose?.(confirmed); },
       restoreFocus:()=>active?(latest.current.restoreFocus?.() ?? trigger):null});
     setHost(dialog.querySelector('[data-react-body]'));
     return ()=>{active=false; dialog.close(); dialog.remove();};
-  },[title,description,variant,tone,confirm,drawer,latest]);
+  },[title,description,variant,tone,confirm,drawer,extraActions,latest]);
   useLayoutEffect(()=>{
-    const button=host?.closest('dialog')?.querySelector<HTMLButtonElement>('button[type="submit"]');
+    const button=host?.closest('dialog')?.querySelector<HTMLButtonElement>('button[type="submit"][value="confirm"]');
     if(button) button.disabled=confirmDisabled;
   },[host,confirmDisabled]);
   useLayoutEffect(()=>{
@@ -31,8 +31,9 @@ export function Drawer(props: DialogProps & {width?:'normal'|'wide'}) {
   const {width='normal',...rest}=props;
   return <Dialog {...rest} drawer={width}/>;
 }
-export function SearchSelect({name,label,choices,multiple=false,initial,onChange}: {
+export function SearchSelect({name,label,choices,multiple=false,initial,onChange,requireQuery=false,inlineSelection=false,placeholder}: {
   name:string;label:string;choices:Choice[];multiple?:boolean;initial?:string[];onChange?:(ids:string[])=>void;
+  requireQuery?:boolean;inlineSelection?:boolean;placeholder?:string;
 }) {
   const id=useId();
   const latest=useLatest(onChange);
@@ -40,9 +41,11 @@ export function SearchSelect({name,label,choices,multiple=false,initial,onChange
     host.innerHTML=ui.combo(ui.escape(id),ui.escape(label),'options',multiple);
     const output=host.querySelector<HTMLInputElement>('[data-combo-result]')!;
     output.name=name;
-    ui.mountCombo(host.querySelector('[data-combo]')!,{choices,initial,signal});
+    const input=host.querySelector<HTMLInputElement>('[role="combobox"]');
+    if(input && placeholder)input.placeholder=placeholder;
+    ui.mountCombo(host.querySelector('[data-combo]')!,{choices,initial,requireQuery,inlineSelection,signal});
     output.addEventListener('input',()=>latest.current?.(output.value ? output.value.split(',') : []),{signal});
-  },[id,name,label,choices,multiple,initial]);
+  },[id,name,label,choices,multiple,initial,requireQuery,inlineSelection,placeholder]);
   return <div ref={ref}/>;
 }
 export const PersonSelect = SearchSelect;

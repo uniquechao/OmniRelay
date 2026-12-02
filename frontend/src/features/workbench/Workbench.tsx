@@ -13,7 +13,11 @@ import {DrivePage} from '../drive/DrivePage';
 import {ChatPage} from '../chat/ChatPage';
 import {Overview} from './Overview';
 import {ProjectListPage} from '../projects/ProjectListPage';
-import {Breadcrumbs, Icon, ThemeToggle, WorkbenchLayout} from '../../ui/components/Elements';
+import {ReportPage} from '../timesheets/Reports';
+import {ReviewPage} from '../timesheets/Review';
+import {ScopePage} from '../timesheets/Scope';
+import '../timesheets/timesheets.css';
+import {Breadcrumbs, Icon, ThemeToggle, VisualResources, WorkbenchLayout} from '../../ui/components/Elements';
 import logo from '../../../../design/prototype/omni-relay-logo-bicolor.png';
 import avatar from '../../../../design/prototype/omni-relay-avatar.png';
 export const isLogin=(hash:string)=>hash==='#/login' || hash.startsWith('#/login?');
@@ -99,25 +103,32 @@ export function Workbench({locked,onLogout}:{locked:boolean;onLogout:()=>Promise
     window.addEventListener('hashchange',onHash);
     return ()=>{intent++;window.removeEventListener('hashchange',onHash);};
   },[]);
-  const visible=routes.filter(r=>permitted(r,access));
+  const visible=routes.filter(r=>!r.hidden && permitted(r,access));
   function link(r:Route){return <a key={r.id} href={r.path.slice(1)} data-nav={r.id} data-system={r.group==='系统管理'?r.id:undefined} aria-label={r.title}
     hidden={!permitted(r,access)} aria-current={target?.route===r && !selectedProject?'page':undefined}>{r.group==='工作空间' && <Icon name={r.icon}/>}<span>{r.title}</span></a>;}
-  const groups=['工作空间','飞书','系统管理'] as const;
+  const groups=['工作空间','工时日报','飞书','系统管理'] as const;
   const nav=groups.map(group=>{
-    const entries=routes.filter(r=>r.group===group);
+    const entries=routes.filter(r=>!r.hidden && r.group===group);
     if(group==='工作空间')return [...entries.map(link),followed.length>0 && <details className="nav-group" key="followed" open data-active={!!selectedProject}>
       <summary aria-label="已关注项目" title="已关注项目"><Icon name="chat-star-icon"/><span>已关注项目</span><Icon name="action-expand" className="icon disclosure"/></summary>
       <div className="nav-children">{followed.map(project=><a key={project.id} href={'#/'+shortcutPath(project)} title={project.name}
         aria-current={project===selectedProject?'page':undefined}><span className="followed-project-name">{project.name}</span></a>)}</div>
     </details>];
     const selected=target?.route.group===group;
-    return <details className="nav-group" id={group==='飞书'?'feishu-nav':'system-nav'} key={group} open={selected} hidden={!entries.some(r=>permitted(r,access))} data-active={selected}>
+    return <details className="nav-group" id={group==='飞书'?'feishu-nav':group==='工时日报'?'timesheet-nav':'system-nav'} key={group} open={selected} hidden={!entries.some(r=>permitted(r,access))} data-active={selected}>
       <summary aria-label={group}><Icon name={entries[0].icon}/><span>{group}</span><Icon name="action-expand" className="icon disclosure"/></summary><div className="nav-children">{entries.map(link)}</div></details>;
   });
   const layout=target?.route.id==='bot-chats'?'bot-chat':target?.route.id==='projects' && target.section==='项目列表'?'project':
     ['projects','drive','users','roles','audit'].includes(target?.route.id ?? '')?'list':'content';
   let page;
+  if(target?.route.id==='timesheet-h5')return <main hidden={locked} className="ts-mobile-root">
+    {!locked && <ReportPage key={visit} hash={target.path} guard={view} h5/>}
+    <VisualResources/>
+  </main>;
   switch(target?.route.id){
+    case 'timesheet': page=!locked && <ReportPage key={visit} hash={target.path} guard={view}/>;break;
+    case 'timesheet-review': page=!locked && <ReviewPage key={visit} hash={target.path}/>;break;
+    case 'timesheet-scope': page=!locked && <ScopePage key={visit}/>;break;
     case 'agents': page=!locked && <AgentManagement key={visit}/>;break;
     case 'runs': page=!locked && <AgentRuns key={visit}/>;break;
     case 'dshbot':
@@ -146,10 +157,11 @@ export function Workbench({locked,onLogout}:{locked:boolean;onLogout:()=>Promise
       page=<AuditPage key={visit}/>;
       break;
   }
+  if(!locked && target?.route.group==='工时日报')page=<main id="page" className="page" data-layout="content">{page}</main>;
   return <div hidden={locked}><WorkbenchLayout page={page} navigation={nav} layout={layout}
     brand={<a className="brand" aria-label="工作台" href={destination('',access)?.path.slice(1)}><img className="wide-logo" src={logo} alt="OmniRelay"/><img className="compact-logo" src={avatar} alt="OmniRelay"/></a>}
     mobileNavigation={<><img width="29" height="29" src={avatar} alt="OmniRelay"/><select className="select" id="mobile-nav" aria-label="工作台主导航" value={selectedProject?shortcutPath(selectedProject):target?.route.path.slice(3) ?? ''} onChange={e=>{location.hash='#/'+e.target.value;}}>
-    {!target && <option value=""/>}{groups.map(group=><optgroup key={group} label={group} hidden={!visible.some(r=>r.group===group)}>{routes.filter(r=>r.group===group).map(r=><option key={r.id} value={r.path.slice(3)} hidden={!permitted(r,access)} disabled={!permitted(r,access)}>{r.title}</option>)}</optgroup>)}
+    {!target && <option value=""/>}{groups.map(group=><optgroup key={group} label={group} hidden={!visible.some(r=>r.group===group)}>{routes.filter(r=>!r.hidden && r.group===group).map(r=><option key={r.id} value={r.path.slice(3)} hidden={!permitted(r,access)} disabled={!permitted(r,access)}>{r.title}</option>)}</optgroup>)}
     {followed.length>0 && <optgroup label="已关注项目">{followed.map(project=><option key={project.id} value={shortcutPath(project)}>{project.name}</option>)}</optgroup>}</select></>}
     account={<AccountTrigger user={user}/>} tools={<><ThemeToggle/><AccountTrigger user={user} mobile/></>}
     breadcrumb={target && <Breadcrumbs items={[{label:target.section},{label:target.title}]}/>}>

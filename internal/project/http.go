@@ -131,7 +131,6 @@ func (s *Service) Register(mux *http.ServeMux, auth func(http.ResponseWriter, *h
 	}
 	handle("PUT "+project+"/profile", "project.settings", s.setProfile)
 	handle("POST "+project+"/archive", "project.settings", s.archiveProject)
-	handle("PUT "+project+"/reports/mine/{date}", "project.comment", s.saveReport)
 
 	handle("GET "+project+"/tasks", "project.read", s.readBoard)
 	handle("GET "+project+"/board", "project.read", s.readBoard)

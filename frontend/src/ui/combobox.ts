@@ -15,13 +15,22 @@ export function combo(id:string, label:string, source:string, multiple = false) 
   </div>`;
 }
 
-export function mountCombo(root:Element,{choices,initial,preventEscape=true,signal}:{choices:Choice[];initial?:string[];preventEscape?:boolean;signal:AbortSignal}) {
+export function mountCombo(root:Element,{choices,initial,preventEscape=true,requireQuery=false,inlineSelection=false,signal}:{
+  choices:Choice[];initial?:string[];preventEscape?:boolean;requireQuery?:boolean;inlineSelection?:boolean;signal:AbortSignal;
+}) {
   const input = requiredElement(root,'[role="combobox"]',HTMLInputElement);
   const output = requiredElement(root,'[data-combo-result]',HTMLInputElement);
   const box = requiredElement(root,'.combo-box',HTMLElement);
   const list = requiredElement(root,'[role="listbox"]',HTMLElement);
   const empty = requiredElement(root,'.combo-empty',HTMLElement);
   const values = requiredElement(root,'.combo-values',HTMLElement);
+  const placeholder=input.placeholder;
+  if (inlineSelection) {
+    const control=document.createElement('div');
+    control.className='combo-control';
+    input.before(control);
+    control.append(values,input);
+  }
   const multiple = root.getAttribute('data-multiple') === 'true';
   const source = choices;
   const selected = new Set(initial ?? []);
@@ -39,7 +48,13 @@ export function mountCombo(root:Element,{choices,initial,preventEscape=true,sign
   }
   function show(query:string) {
     const needle = query.trim().toLocaleLowerCase();
+    if (requireQuery && !needle) {
+      matches=[];
+      close();
+      return;
+    }
     matches = source.filter(item => [item.label,item.detail,item.search].join(' ').toLocaleLowerCase().includes(needle));
+    if (requireQuery) matches=matches.slice(0,8);
     list.innerHTML = matches.map((item,index) => '<div class="combo-option" role="option" id="' + input.id + '-option-' + index +
       '" data-option="' + escape(item.id) + '" aria-selected="' + selected.has(item.id) + '"><span>' + escape(item.label) +
       (item.detail ? '<small>' + escape(item.detail) + '</small>' : '') + '</span>' + (selected.has(item.id) ? '<span aria-hidden="true">✓</span>' : '') + '</div>'
@@ -58,9 +73,13 @@ export function mountCombo(root:Element,{choices,initial,preventEscape=true,sign
   function sync() {
     output.value = [...selected].join(',');
     output.dispatchEvent(new Event('input',{bubbles:true}));
-    values.innerHTML = source.filter(item => selected.has(item.id)).map(item =>
-      '<button class="combo-value" type="button" data-remove="' + escape(item.id) + '" aria-label="移除 ' + escape(item.label) + '">' + escape(item.label) + ' ×</button>'
-    ).join('');
+    if (inlineSelection) input.placeholder=selected.size?'':placeholder;
+    values.innerHTML = source.filter(item => selected.has(item.id)).map(item => {
+      const id=escape(item.id), label=escape(item.label);
+      return inlineSelection
+        ? '<span class="combo-value"><span title="'+label+'">'+label+'</span><button type="button" data-remove="'+id+'" aria-label="清除项目 '+label+'">×</button></span>'
+        : '<button class="combo-value" type="button" data-remove="'+id+'" aria-label="移除 '+label+'">'+label+' ×</button>';
+    }).join('');
   }
   function pick(id:string) {
     if (selected.has(id) && multiple) selected.delete(id);
@@ -74,7 +93,13 @@ export function mountCombo(root:Element,{choices,initial,preventEscape=true,sign
   }
   input.addEventListener('focus',() => show(input.value));
   input.addEventListener('click',() => { if(box.hidden) show(input.value); });
-  input.addEventListener('input',() => show(input.value));
+  input.addEventListener('input',() => {
+    if (requireQuery && !multiple && selected.size) {
+      selected.clear();
+      sync();
+    }
+    show(input.value);
+  });
   input.addEventListener('keydown',event => {
     if (event.key === 'Escape' && !box.hidden) {
       if (preventEscape) event.preventDefault();

@@ -63,8 +63,6 @@ async function projects(manager, second) {
         assert.deepEqual((await second.api('GET', base + tab)).data.items, []);
       }
     }
-    const existing = (await api('GET', base + 'reports')).data.items.find(item => item.work_date === '2026-11-20');
-    await api('PUT', base + 'reports/mine/2026-11-20', {note: '本地日报' + name, expected_version: existing?.version ?? 0});
     for (const [tab, sample] of samples) {
       await check(name + ' ' + tab, async () => {
         await page.goto(origin + '/#/' + base + tab);

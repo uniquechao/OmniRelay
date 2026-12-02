@@ -99,6 +99,25 @@ func testProjectPool(t *testing.T, schema string) *pgxpool.Pool {
 	return pool
 }
 
+func seedProjectReport(t *testing.T, pool *pgxpool.Pool, actor identity.Principal, project, day, note string) {
+	t.Helper()
+	args := []any{actor.TenantKey, actor.AppID, actor.AccountID, day, project, note}
+	err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), `INSERT INTO timesheet_reports(tenant_key,app_id,account_id,work_date,channel,submitted_at)
+			VALUES ($1,$2,$3,$4::text::date,'web',now()) ON CONFLICT DO NOTHING`, args[:4]...); err != nil {
+			return err
+		}
+		_, err := tx.Exec(t.Context(), `INSERT INTO timesheet_entries(tenant_key,app_id,account_id,work_date,position,project_id,units,work,plan,status)
+			VALUES ($1,$2,$3,$4::text::date,0,$5,100,$6,'继续跟进','pending')
+			ON CONFLICT(tenant_key,app_id,account_id,work_date,position)
+			DO UPDATE SET work=excluded.work,version=timesheet_entries.version+1,updated_at=clock_timestamp()`, args...)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestProjectHTTPReadOnlyCheckAndBriefingBoundary(t *testing.T) {
 	pool := testProjectPool(t, "f1_project_contract")
 	ctx := t.Context()
@@ -221,8 +240,8 @@ func TestProjectHTTPReadOnlyCheckAndBriefingBoundary(t *testing.T) {
 	}
 	request("PUT", "/allowed/profile", `{"name":"可读","status":"active","expected_version":0}`, 200)
 	request("PUT", "/allowed/profile", `{"name":"禁止覆盖","status":"active","expected_version":0}`, 409)
-	request("PUT", "/allowed/reports/mine/2026-11-19", `{"note":"原始日报","expected_version":0}`, 200)
-	request("PUT", "/allowed/reports/mine/2026-11-19", `{"note":"禁止覆盖","expected_version":0}`, 409)
+	seedProjectReport(t, pool, testActor, "allowed", "2026-11-19", "原始日报")
+	request("PUT", "/allowed/reports/mine/2026-11-19", `{}`, 404)
 	if body := request("GET", "?q=可读&status=active", "", 200); !strings.Contains(body, `"name":"可读"`) {
 		t.Fatal(body)
 	}
@@ -274,7 +293,7 @@ func TestProjectHTTPReadOnlyCheckAndBriefingBoundary(t *testing.T) {
 		VALUES ('tenant','app',$1,'relay-user','oc_primary',1,'test','{}')`, chats.operation)
 	exec(`INSERT INTO feishu_send_parts (tenant_key,app_id,operation_key,position,kind,state,attempted)
 		VALUES ('tenant','app',$1,0,'text','unknown',true)`, chats.operation)
-	request("PUT", "/allowed/reports/mine/2026-11-19", `{"note":"更新后的日报","expected_version":1}`, 200)
+	seedProjectReport(t, pool, testActor, "allowed", "2026-11-19", "更新后的日报")
 	request("POST", path+"/publish", "", 409)
 	key := run.receipt("allowed")
 	receipts, err := service.LookupAuthorizedReceipts(ctx, testActor, []chat.BusinessReceiptKey{key})

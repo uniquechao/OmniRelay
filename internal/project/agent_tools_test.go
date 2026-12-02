@@ -31,7 +31,11 @@ func TestProjectPMToolMatrix(t *testing.T) {
  INSERT INTO project_profiles(tenant_key,app_id,project_id,name,status,version) VALUES('tenant','app','north','北辰','active',1);
  INSERT INTO project_sources(tenant_key,app_id,project_id,kind,id,title,body) VALUES('tenant','app','north','document','doc','私有文件','私有正文');
  INSERT INTO project_source_readers VALUES('tenant','app','north','document','doc','reader');
- INSERT INTO project_member_reports(tenant_key,app_id,project_id,account_id,work_date,note,version) VALUES('tenant','app','north','reader','2026-11-01','自己的日报',1),('tenant','app','north','member','2026-11-01','同事的日报',1);
+ INSERT INTO timesheet_reports(tenant_key,app_id,account_id,work_date,channel,submitted_at)
+ SELECT 'tenant','app',x,'2026-11-01','legacy',now() FROM unnest(ARRAY['reader','member']) x;
+ INSERT INTO timesheet_entries(tenant_key,app_id,project_id,account_id,work_date,position,units,work,plan,status)
+ VALUES('tenant','app','north','reader','2026-11-01',0,0,'自己的日报','','historical'),
+ ('tenant','app','north','member','2026-11-01',0,0,'同事的日报','','historical');
  INSERT INTO feishu_bot_configs(tenant_key,app_id,credentials_generation,enabled) VALUES('tenant','app',1,true);
  INSERT INTO feishu_chat_conversations(tenant_key,app_id,chat_id,kind) VALUES('tenant','app','oc','group'),('tenant','app','else','group');
  INSERT INTO project_chat_links(tenant_key,app_id,chat_id,project_id) VALUES('tenant','app','else','south');

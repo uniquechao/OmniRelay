@@ -68,6 +68,15 @@ func TestReactAuditBrowser(t *testing.T) {
 	runSystemBrowser(t, "react_audit_browser.test.mjs")
 }
 
+func TestTimesheetsBrowser(t *testing.T) {
+	dir, err := filepath.Abs("../../internal/webui/dist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OMNIRELAY_PREVIEW_DIR", dir)
+	runSystemBrowser(t, "timesheets_browser.test.mjs")
+}
+
 func runSystemBrowser(t *testing.T, suite string) {
 	t.Helper()
 	if os.Getenv("OMNIRELAY_PLAYWRIGHT_MODULE") == "" {
@@ -122,7 +131,7 @@ func runSystemBrowser(t *testing.T, suite string) {
 			t.Fatal(err)
 		}
 	}
-	if suite == "account_grants_browser.test.mjs" || suite == "candidate_roles_browser.test.mjs" {
+	if suite == "account_grants_browser.test.mjs" || suite == "candidate_roles_browser.test.mjs" || suite == "timesheets_browser.test.mjs" {
 		roles.ProjectAccess = access.LocalProjects{Pool: pool}
 		_, err := pool.Exec(ctx, `INSERT INTO directory_sources(tenant_key,app_id) VALUES ('tenant_fixture','cli_fixture');
         INSERT INTO directory_sync_runs(id,tenant_key,app_id,trigger,state) OVERRIDING SYSTEM VALUE VALUES(17,'tenant_fixture','cli_fixture','initial','succeeded');
@@ -135,6 +144,25 @@ func runSystemBrowser(t *testing.T, suite string) {
 		_, err = pool.Exec(ctx, `INSERT INTO project_members(tenant_key,app_id,project_id,account_id,member_id,role)
             SELECT tenant_key,app_id,'acceptance-project',id,id,CASE WHEN open_id='ou_project_operator' THEN 'manager' ELSE 'member' END
             FROM accounts WHERE open_id IN ('ou_project_operator','ou_historical')`)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if suite == "timesheets_browser.test.mjs" {
+		_, err := pool.Exec(ctx, `INSERT INTO project_profiles(tenant_key,app_id,project_id,name,status,version) VALUES
+			('tenant_fixture','cli_fixture','acceptance-project','北辰交付项目','active',1),
+			('tenant_fixture','cli_fixture','other-project','云帆运营试点','active',1),
+			('tenant_fixture','cli_fixture','closed-project','归档试点','archived',1);
+			INSERT INTO project_members(tenant_key,app_id,project_id,account_id,member_id,role)
+			SELECT tenant_key,app_id,project_id,id,id,'member' FROM accounts CROSS JOIN (VALUES('other-project'),('closed-project')) AS p(project_id)
+			WHERE open_id='ou_historical';
+			INSERT INTO departments(tenant_key,app_id,snapshot_version,id,parent_id,name,path,has_children) VALUES
+			('tenant_fixture','cli_fixture',17,'engineering',NULL,'研发部',ARRAY['研发部'],true),
+			('tenant_fixture','cli_fixture',17,'platform','engineering','平台组',ARRAY['研发部','平台组'],false);
+			INSERT INTO directory_people (tenant_key,app_id,snapshot_version,open_id,name,avatar_url,directory_status)
+			SELECT tenant_key,app_id,17,open_id,name,'','active' FROM accounts WHERE open_id IN ('ou_historical','ou_operator');
+			INSERT INTO department_memberships(tenant_key,app_id,snapshot_version,department_id,open_id)
+			VALUES ('tenant_fixture','cli_fixture',17,'platform','ou_historical'),('tenant_fixture','cli_fixture',17,'engineering','ou_operator')`)
 		if err != nil {
 			t.Fatal(err)
 		}

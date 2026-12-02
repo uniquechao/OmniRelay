@@ -480,7 +480,20 @@ func ValidProjectID(id string) bool { return projectIDPattern.MatchString(id) }
 
 var projectReturn = regexp.MustCompile(`^/#/projects(/` + projectSegment + `(/(overview|members|chats|meetings|docs|reports|tasks|bot)(/` + projectSegment + `){0,3})?)?(\?[a-zA-Z0-9_=%+.&-]*)?$`)
 
+var timesheetReturn = regexp.MustCompile(`^/#/timesheets(/(h5|review|scope))?(\?(day=[0-9]{4}-[0-9]{2}-[0-9]{2}|project=` + projectSegment + `)(&(day=[0-9]{4}-[0-9]{2}-[0-9]{2}|project=` + projectSegment + `))*)?$`)
+
 func (a WorkbenchAccess) canReturnTo(path string) bool {
+	if timesheetReturn.MatchString(path) {
+		base, _, _ := strings.Cut(path, "?")
+		switch base {
+		case "/#/timesheets/review":
+			return a.Navigation["timesheet_review"]
+		case "/#/timesheets/scope":
+			return a.Navigation["timesheet_scope"]
+		default:
+			return a.Navigation["timesheets"]
+		}
+	}
 	if _, ok := projectTarget(path); ok {
 		return a.Navigation["workbench"]
 	}
@@ -624,6 +637,9 @@ func localReturnPath(raw string) (string, error) {
 	}
 	if canonical, ok := chatTarget(raw); ok {
 		return canonical, nil
+	}
+	if timesheetReturn.MatchString(raw) {
+		return raw, nil
 	}
 	switch raw {
 	case "":

@@ -113,6 +113,14 @@ func (s *ChatSource) Notify(ctx context.Context, person bool, target, bot, text,
 	return s.deliverPayload(ctx, target, bot, "text", "/messages?receive_id_type="+field, body)
 }
 
+func (s *ChatSource) NotifyCard(ctx context.Context, target, bot, card, uuid string) chat.DeliveryResult {
+	if !validIMID(target, "ou_") || !validIMID(bot, "ou_") || !json.Valid([]byte(card)) || uuid == "" {
+		return chat.DeliveryResult{State: "failed", Reason: "invalid_target"}
+	}
+	body, _ := json.Marshal(map[string]string{"receive_id": target, "msg_type": "interactive", "content": card, "uuid": uuid})
+	return s.deliverPayload(ctx, target, bot, "interactive", "/messages?receive_id_type=open_id", body)
+}
+
 func (s *ChatSource) deliverPayload(ctx context.Context, target, bot, kind, path string, body []byte) chat.DeliveryResult {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, imURL+path, bytes.NewReader(body))
 	if err != nil {

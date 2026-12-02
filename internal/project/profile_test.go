@@ -174,7 +174,7 @@ func TestProjectProfileLifecycle(t *testing.T) {
 	request("GET", "?sort=unrecognized&direction=asc", "", 400)
 	request("GET", "?sort=name&direction=random", "", 400)
 	request("PUT", path+"/feishu/settings", fmt.Sprintf(settings, 0), 200)
-	request("PUT", path+"/reports/mine/2026-11-22", `{"note":"保留的日报","expected_version":0}`, 200)
+	seedProjectReport(t, pool, testActor, key, "2026-11-22", "保留的日报")
 	var run briefing
 	generated := request("POST", path+"/reports/briefings", `{"business_date":"2026-11-22"}`, 200)
 	if err := json.Unmarshal([]byte(generated), &run); err != nil || run.ID == "" {

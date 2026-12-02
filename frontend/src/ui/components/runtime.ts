@@ -18,6 +18,7 @@ type DialogResult=void | {field:HTMLElement;message:string} | {keepOpen:true};
 export type DialogOptions = {
   title: string; description?: string; body: string; drawer?: 'normal' | 'wide';
   variant?: 'form' | 'detail' | 'confirm'; confirm?: string; tone?: 'default' | 'info' | 'danger' | 'warning';
+  extraActions?: {value:string;label:string;tone?:'success'|'danger';disabled?:boolean}[];
   isDirty?: (form: HTMLFormElement) => boolean;
   onSubmit?: (form: HTMLFormElement, submitter:HTMLElement|null) => DialogResult | Promise<DialogResult>;
   cancelLabel?: string; discard?: string; onClose?: (confirmed: boolean, result?: string) => void; restoreFocus?: (confirmed?:boolean) => HTMLElement | null;

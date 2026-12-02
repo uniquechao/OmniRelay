@@ -2,10 +2,7 @@ package project
 
 import (
 	"context"
-	"errors"
-	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -27,12 +24,17 @@ func validReportDate(value string) bool {
 	return err == nil && day.Year() > 0 && day.Format(time.DateOnly) == value
 }
 
-func validReportRange(from, to string) bool {
-	return (from == "" || validReportDate(from)) && (to == "" || validReportDate(to)) && (from == "" || to == "" || from <= to)
-}
-
 // Build one authorized report relation for the list and the briefing snapshot.
-const authorizedReports = ` FROM project_member_reports r
+const authorizedReports = ` FROM (
+    SELECT e.tenant_key,e.app_id,e.project_id,e.account_id,e.work_date,
+        string_agg(e.work,E'\n\n' ORDER BY e.position) AS note,
+        max(e.version) AS version,max(e.updated_at) AS updated_at,
+        CASE WHEN bool_and(e.status='historical') THEN to_jsonb(max(e.version))
+            ELSE jsonb_agg(jsonb_build_array(e.id,e.version) ORDER BY e.position) END AS entries
+    FROM timesheet_entries e
+    WHERE (e.tenant_key,e.app_id,e.project_id)=($1,$2,$3) AND e.status<>'draft'
+    GROUP BY e.tenant_key,e.app_id,e.project_id,e.account_id,e.work_date
+    ) r
 	JOIN project_members m USING (tenant_key,app_id,project_id,account_id)
 	JOIN accounts a ON (a.tenant_key,a.app_id,a.id)=(m.tenant_key,m.app_id,m.account_id)
 	WHERE (r.tenant_key,r.app_id,r.project_id)=($1,$2,$3) AND m.role<>'revoked' AND a.active
@@ -41,13 +43,13 @@ const authorizedReports = ` FROM project_member_reports r
 	AND (nullif($7,'') IS NULL OR r.work_date <= nullif($7,'')::date)
 	AND strpos(lower(coalesce(a.name,'')||' '||r.note),lower($8))>0`
 
-const reportRevision = `md5(coalesce(string_agg(jsonb_build_array(r.account_id,r.work_date,r.version)::text,',' ORDER BY r.work_date,r.account_id),''))`
+const reportRevision = `md5(coalesce(string_agg(jsonb_build_array(r.account_id,r.work_date,r.entries)::text,',' ORDER BY r.work_date,r.account_id),''))`
 
 func (s *Service) reportArgs(ctx context.Context, actor identity.Principal, id, from, to, search string) ([]any, bool, error) {
-	if !validReportRange(from, to) {
+	if (from != "" && !validReportDate(from)) || (to != "" && !validReportDate(to)) || (from != "" && to != "" && from > to) {
 		return nil, false, errInput
 	}
-	manage, err := s.allowed(ctx, actor, "project.settings", id)
+	manage, err := s.allowed(ctx, actor, "project.delegate", id)
 	return scope(actor, id).args(actor.AccountID, manage, from, to, search), manage, err
 }
 
@@ -83,7 +85,7 @@ func (s *Service) reports(ctx context.Context, actor identity.Principal, id stri
 		return panelView{}, err
 	}
 	if manage {
-		if err := s.require(ctx, actor, "project.settings", id); err != nil {
+		if err := s.require(ctx, actor, "project.delegate", id); err != nil {
 			return panelView{}, err
 		}
 	}
@@ -105,54 +107,9 @@ func (s *Service) submissionCount(ctx context.Context, actor identity.Principal,
 		return 0, "", errUnavailable
 	}
 	if manage {
-		if err := s.require(ctx, actor, "project.settings", id); err != nil {
+		if err := s.require(ctx, actor, "project.delegate", id); err != nil {
 			return 0, "", err
 		}
 	}
 	return count, "local:" + revision, nil
-}
-
-func (s *Service) saveReport(w http.ResponseWriter, r *http.Request, actor identity.Principal) (any, error) {
-	var in struct {
-		Note    string `json:"note"`
-		Version *int64 `json:"expected_version"`
-	}
-	date := r.PathValue("date")
-	if !validReportDate(date) || !decodeLimit(w, r, &in, 64<<10) || in.Version == nil || *in.Version < 0 ||
-		strings.TrimSpace(in.Note) == "" || !textLimit(in.Note, 10000) {
-		return nil, errInput
-	}
-	k, ctx := scope(actor, r.PathValue("projectID")), r.Context()
-	result := memberReport{Account: actor.AccountID, Date: date, Note: strings.TrimSpace(in.Note), State: "submitted"}
-	err := s.roles.WithOrganizationMutation(ctx, func(tx pgx.Tx) error {
-		allowed, err := s.roles.CheckInOrganizationMutation(ctx, tx, actor, "project.comment", k.project)
-		if err != nil {
-			return err
-		}
-		if !allowed {
-			return errDenied
-		}
-		args := k.args(actor.AccountID, date, result.Note)
-		if *in.Version == 0 {
-			err = tx.QueryRow(ctx, `INSERT INTO project_member_reports
-				(tenant_key,app_id,project_id,account_id,work_date,note,version)
-				VALUES($1,$2,$3,$4,$5::text::date,$6,1) ON CONFLICT DO NOTHING RETURNING version,updated_at`, args...).
-				Scan(&result.Version, &result.Updated)
-		} else {
-			err = tx.QueryRow(ctx, `UPDATE project_member_reports SET note=$6,version=version+1,updated_at=clock_timestamp()
-				WHERE (tenant_key,app_id,project_id,account_id,work_date,version)=($1,$2,$3,$4,$5::text::date,$7)
-				RETURNING version,updated_at`, append(args, *in.Version)...).Scan(&result.Version, &result.Updated)
-		}
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errConflict
-		}
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO audit_events
-			(tenant_key,app_id,actor_account_id,action,resource_type,resource_id,result,change_version)
-			VALUES($1,$2,$4,'project.report.submit','project',$3,'success',$5)`, k.args(actor.AccountID, result.Version)...)
-		return err
-	})
-	return result, err
 }

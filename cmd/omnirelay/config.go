@@ -23,6 +23,7 @@ type configuration struct {
 	credentialsGeneration                  int64
 	botHeartbeatTTL                        time.Duration
 	botSendEnabled                         bool
+	timesheetCalendar                      string
 	botLeaseNamespace, botPodUID           string
 	setupKey                               []byte
 	oauthProxyToken                        string
@@ -111,6 +112,7 @@ func readConfig(getenv func(string) string, serving bool) (configuration, error)
 	}
 	cfg.botLeaseNamespace = strings.TrimSpace(getenv("OMNIRELAY_FEISHU_BOT_LEASE_NAMESPACE"))
 	cfg.botSendEnabled = strings.TrimSpace(getenv("OMNIRELAY_FEISHU_BOT_SEND_ENABLED")) == "true"
+	cfg.timesheetCalendar = strings.TrimSpace(getenv("OMNIRELAY_TIMESHEET_CALENDAR"))
 	cfg.botPodUID = strings.TrimSpace(getenv("OMNIRELAY_FEISHU_BOT_POD_UID"))
 	if (cfg.botLeaseNamespace == "") != (cfg.botPodUID == "") {
 		return configuration{}, errors.New("Feishu Bot Lease namespace and Pod UID must be configured together")

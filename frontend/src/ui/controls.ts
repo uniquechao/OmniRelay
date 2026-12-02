@@ -164,7 +164,7 @@ export const icon = (name:string, className = 'icon') =>
   '<svg class="' + className + '" aria-hidden="true"><use href="#' + name + '"></use></svg>';
 
 export function openDialog({title, description, body, variant = 'detail', tone = 'default',
-  confirm, cancelLabel, discard, onSubmit, onClose, restoreFocus, drawer,isDirty}:DialogOptions):HTMLDialogElement {
+  confirm, cancelLabel, discard, extraActions=[], onSubmit, onClose, restoreFocus, drawer,isDirty}:DialogOptions):HTMLDialogElement {
   const opener = document.activeElement;
   const base = 'workspace-dialog-' + ++dialogNumber;
   const dialog = document.createElement('dialog');
@@ -191,6 +191,11 @@ export function openDialog({title, description, body, variant = 'detail', tone =
       <button class="button dialog-secondary" type="button" data-dismiss${variant === 'form' ? '' : ' autofocus'}>${escape(cancelLabel || (confirm ? '取消' : '关闭'))}</button>
       ${discard ? '<button class="button dialog-secondary" type="button" data-discard>' + escape(discard) + '</button>' : ''}
       ${confirm ? '<button class="button ' + actionColor + '" type="submit" value="confirm">' + escape(confirm) + '</button>' : ''}
+      ${extraActions.map(action=>{
+        const className = action.tone==='danger'?'dialog-confirm-danger':action.tone==='success'?'success':'dialog-secondary';
+        return '<button class="button '+className+'" type="submit" value="'+escape(action.value)+'"'+
+          (action.disabled?' disabled':'')+'>'+escape(action.label)+'</button>';
+      }).join('')}
     </footer>
   </form>`;
   const form = requiredElement(dialog,'form',HTMLFormElement);

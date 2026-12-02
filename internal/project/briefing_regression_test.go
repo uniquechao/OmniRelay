@@ -112,12 +112,11 @@ func TestProjectBriefingFailuresAndIsolation(t *testing.T) {
 		(SELECT count(*) FROM feishu_send_operations)`).Scan(&runs, &sends); err != nil || runs != 0 || sends != 0 || len(delivery.targets) != 0 {
 		t.Fatalf("生成失败后简报 %d、投递 %d、平台调用 %v：%v", runs, sends, delivery.targets, err)
 	}
-	request("PUT", "allowed/reports/mine/2026-11-19", `{"note":"本地日报","expected_version":0}`, 200)
+	seedProjectReport(t, pool, manager, "allowed", "2026-11-19", "本地日报")
 	actor = viewer
 	if r := request("GET", "allowed/reports", "", 200); r["total"] != float64(0) {
 		t.Fatal(r)
 	}
-	request("PUT", "allowed/reports/mine/2026-11-19", `{"note":"只读成员","expected_version":0}`, 404)
 	actor = manager
 	run := request("POST", briefs, date, 200)
 	runID := run["id"].(string)

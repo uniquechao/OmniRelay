@@ -192,7 +192,7 @@ OmniRelay 使用本地 PostgreSQL 管理项目资料与业务权限。项目目�
 | 任务 | `tasks` | 本地正式任务、看板、里程碑关联和活动 |
 | 飞书 Bot | `feishu` | 本地接入配置和简报回执，使用飞书校验群与 Bot 状态 |
 
-`PUT profile` 要求 `project.settings`，支持 `name`、`status`、`project_type`、`background` 与 `expected_version`。`PUT reports/mine/{date}` 要求 `project.comment`，支持 `note` 与 `expected_version`，仅写发起人的日报。两个写入均要求会话 CSRF，首次版本为 0，冲突返回 409。日报列表默认仅展示本人记录，项目设置管理员可查看同项目有效成员的提交。
+`PUT profile` 要求 `project.settings`，支持 `name`、`status`、`project_type`、`background` 与 `expected_version`。首次版本为 0，冲突返回 409。成员日报列表和简报从同一份已提交工时日报生成。普通成员查看自己的记录，项目经理或系统管理员查看该项目内的记录。[工时日报后端设计](../specs/omni-relay-timesheets.md)
 
 项目列表返回 `project_types`，项目概览在 `data.workspace.project_types` 返回同一份类型目录。每项含 `name` 和 `tone`，用 `name` 写入 `project_type`。空串表示未分类，编辑时省略字段会保留已有值。目录外的历史值可随原档案保留，新增或替换时须选择目录中的类型或未分类。
 

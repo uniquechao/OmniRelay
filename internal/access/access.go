@@ -255,15 +255,26 @@ func (s *Service) WorkbenchAccess(ctx context.Context, p identity.Principal) (id
 		"audit": permissions["audit.read"], "feishu_bot": permissions["system.read"],
 		"settings": permissions["system.read"],
 	}
+	systemAdmin := slices.Contains(roles, RoleSystemAdmin)
+	canReviewTimesheets := systemAdmin
+	if !systemAdmin {
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM project_members
+			WHERE (tenant_key,app_id,account_id)=($1,$2,$3) AND role='manager')`, p.TenantKey, p.AppID, p.AccountID).Scan(&canReviewTimesheets); err != nil {
+			return identity.WorkbenchAccess{}, err
+		}
+	}
 	view := identity.WorkbenchAccess{
 		Roles: roles, Permissions: permissions, Admin: admin,
 		Navigation: map[string]bool{
-			"dshbot":    permissions["dsh.debug"],
-			"agents":    permissions["system.configure"],
-			"runs":      true,
-			"workbench": true,
-			"bot_chats": p.OpenID != "",
-			"system":    admin["users"] || admin["roles"] || admin["audit"] || admin["feishu_bot"],
+			"dshbot":           permissions["dsh.debug"],
+			"agents":           permissions["system.configure"],
+			"runs":             true,
+			"workbench":        true,
+			"timesheets":       true,
+			"timesheet_review": canReviewTimesheets,
+			"timesheet_scope":  systemAdmin,
+			"bot_chats":        p.OpenID != "",
+			"system":           admin["users"] || admin["roles"] || admin["audit"] || admin["feishu_bot"],
 		},
 		DefaultRoute: "/#/workbench", PermissionVersion: strconv.FormatInt(version, 10),
 	}
