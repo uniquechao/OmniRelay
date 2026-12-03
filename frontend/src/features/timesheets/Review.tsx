@@ -4,6 +4,7 @@ import {Button,DateStrip,Loading,PageHeading,TextArea,TextField,notify} from '..
 import {Dialog} from '../../ui/components/Widgets';
 import {Markdown} from '../../ui/components/Content';
 import {connectSplitPane} from '../chat/split-pane';
+import {withQuery} from '../projects/projects';
 import {z} from '../../api/validation';
 import {errorText,hours,initialDay,projectSchema,reviewPageSchema,statuses,timesheet,totalsSchema,weekRange,type ReviewRow} from './api';
 import {Events,ReportStatus} from './Reports';
@@ -104,13 +105,11 @@ export function ReviewDetail({project,name,hash,projectView=false}:{
   }
   function searchReports(value:string) {
     const query = value.trim();
-    const url = new URL(location.href);
-    const [path, currentQuery] = url.hash.split('?');
+    const [path, currentQuery] = location.hash.split('?');
     const params = new URLSearchParams(currentQuery);
     if (query) params.set('q', query);
     else params.delete('q');
-    url.hash = path + (params.size ? '?' + params : '');
-    history.replaceState(history.state, '', url);
+    history.replaceState(history.state, '', withQuery(path, params));
     setSearch(query);
     setPage(0);
     setSelection({scope:'',rows:[]});

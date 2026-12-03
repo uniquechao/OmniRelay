@@ -72,7 +72,7 @@ async function fixture(page) {
       assert.equal(url.searchParams.get('project'), project.id);
       assert.equal(url.searchParams.get('start'), '2026-11-19');
       assert.equal(url.searchParams.get('end'), '2026-11-19');
-      if (url.searchParams.has('q')) assert.equal(url.searchParams.get('q'), '验收');
+      if (url.searchParams.has('q')) assert.match(url.searchParams.get('q'), /^验收\*?$/);
 
       return respond({can_review:false, ...list([{
         id:'entry-1', project_id:project.id, project_name:project.name, units:400,
@@ -645,20 +645,23 @@ test('项目日报明细在桌面和窄屏主题下可读', { skip: !moduleName 
       assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
       assert.equal(await table.getByRole('checkbox').count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      await page.getByRole('searchbox', {name:'姓名或工作内容'}).fill('验收');
-      const searchRead = page.waitForResponse(response=>new URL(response.url()).searchParams.get('q')==='验收');
+      const keyword = width === 1366 && theme === 'light' ? '验收*' : '验收';
+      await page.getByRole('searchbox', {name:'姓名或工作内容'}).fill(keyword);
+      const searchRead = page.waitForResponse(response=>new URL(response.url()).searchParams.get('q')===keyword);
       await page.getByRole('button', {name:'跨日期搜索'}).click();
       await searchRead;
       await page.getByText('跨日期搜索结果（只读）', {exact:true}).waitFor();
       await table.getByText('交付验收记录', {exact:true}).waitFor();
       const currentParams = () => new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
-      assert.equal(currentParams().get('q'), '验收');
+      assert.equal(currentParams().get('q'), keyword);
       assert.equal(currentParams().get('day'), '2026-11-19');
       if (width === 1366 && theme === 'light') {
+        assert.match(new URL(page.url()).hash, /%2A/);
         await page.reload();
         await page.getByText('跨日期搜索结果（只读）', {exact:true}).waitFor();
         await table.getByText('交付验收记录', {exact:true}).waitFor();
-        assert.equal(await page.getByRole('searchbox', {name:'姓名或工作内容'}).inputValue(), '验收');
+        assert.equal(await page.getByRole('searchbox', {name:'姓名或工作内容'}).inputValue(), keyword);
+        assert.match(new URL(page.url()).hash, /%2A/);
       }
       await page.getByRole('button', {name:'清除搜索'}).click();
       assert.equal(currentParams().has('q'), false);

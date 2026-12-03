@@ -58,7 +58,9 @@ const states: Record<string, string> = {
   body_unavailable: '正文暂不可用',
 }
 const label = (key: string | null | undefined) => (key && Object.hasOwn(states, key) ? states[key] : '待确认')
-export const withQuery = (path: string, params: URLSearchParams) => path + (params.size ? '?' + params : '')
+// Keep literal asterisks encoded for the workbench and login return route validators.
+export const withQuery = (path: string, params: URLSearchParams) =>
+  path + (params.size ? '?' + params.toString().replaceAll('*', '%2A') : '')
 export function projectRoute(hash: string): ProjectRoute | ProjectListRoute | undefined {
   if (!hash || !/^#\/projects(?:[/?]|$)/.test(hash)) return
   const [path, query = ''] = hash.split('?')
