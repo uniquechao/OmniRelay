@@ -82,9 +82,10 @@ func (s *Service) totals(ctx context.Context, tx pgx.Tx, actor identity.Principa
 
 type reviewRow struct {
 	entry
-	Day     string `json:"day"`
-	Person  string `json:"person"`
-	Version int64  `json:"version"`
+	Day        string `json:"day"`
+	Person     string `json:"person"`
+	Version    int64  `json:"version"`
+	Reviewable bool   `json:"reviewable"`
 }
 type reviewPage struct {
 	Items     []reviewRow `json:"items"`
@@ -95,6 +96,7 @@ type paging struct {
 	Status, Sort, Direction string
 	Offset, Limit           int
 	ProjectView             bool
+	Search                  string
 }
 
 func (s *Service) reviewEntries(ctx context.Context, tx pgx.Tx, actor identity.Principal, window reviewRange, page paging) (reviewPage, error) {
@@ -114,31 +116,35 @@ func (s *Service) reviewEntries(ctx context.Context, tx pgx.Tx, actor identity.P
 	}
 	const windowFilter = ` AND e.work_date BETWEEN $6 AND $7 AND ($8='all' OR e.status=$8)`
 	filter := reviewFilter + windowFilter
+	eligible := "true"
 	args := append(s.reviewArgs(actor, window), page.Status)
 	if page.ProjectView {
-		filter = reviewScope + windowFilter + `
-			AND ((` + submittedEntry + ` AND (` + reviewWorkday + ` OR NOT $10))
-				OR e.status='historical')
+		eligible = `($10 AND $11='' AND ` + submittedEntry + ` AND ` + reviewWorkday + `)`
+		filter = reviewScope + `
+			AND ($11<>'' OR e.work_date BETWEEN $6 AND $7) AND ($8='all' OR e.status=$8)
+			AND (` + submittedEntry + ` OR e.status='historical')
+			AND strpos(lower(coalesce(nullif(a.name,''),a.id)||' '||e.work),lower($11))>0
 			AND (e.account_id=$9 OR ($10 AND (e.status<>'historical' OR EXISTS(
 				SELECT FROM project_members m JOIN accounts author
 				ON (author.tenant_key,author.app_id,author.id)=(m.tenant_key,m.app_id,m.account_id)
 				WHERE (m.tenant_key,m.app_id,m.project_id,m.account_id)=(e.tenant_key,e.app_id,e.project_id,e.account_id)
 				AND m.role<>'revoked' AND author.active))))`
-		args = append(args, actor.AccountID, out.CanReview)
+		args = append(args, actor.AccountID, out.CanReview, page.Search)
 	}
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM timesheet_entries e`+filter, args...).Scan(&out.Total); err != nil {
+	const authorJoin = ` JOIN accounts a ON (a.tenant_key,a.app_id,a.id)=(e.tenant_key,e.app_id,e.account_id)`
+	visible := entryJoin + authorJoin + filter
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM (SELECT `+eligible+visible+`) AS visible_entries`, args...).Scan(&out.Total); err != nil {
 		return out, err
 	}
 	limit := fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
-	rows, err := tx.Query(ctx, `SELECT `+entryColumns+`, e.work_date::text,coalesce(nullif(a.name,''),a.id),e.version`+entryJoin+
-		` JOIN accounts a ON (a.tenant_key,a.app_id,a.id)=(e.tenant_key,e.app_id,e.account_id)`+filter+
+	rows, err := tx.Query(ctx, `SELECT `+entryColumns+`, e.work_date::text,coalesce(nullif(a.name,''),a.id),e.version,`+eligible+visible+
 		` ORDER BY `+field+" "+page.Direction+`,e.id`+limit, append(args, page.Limit, page.Offset)...)
 	if err != nil {
 		return out, err
 	}
 	for rows.Next() {
 		var row reviewRow
-		if err = scanEntry(rows, &row.entry, &row.Day, &row.Person, &row.Version); err != nil {
+		if err = scanEntry(rows, &row.entry, &row.Day, &row.Person, &row.Version, &row.Reviewable); err != nil {
 			rows.Close()
 			return out, err
 		}

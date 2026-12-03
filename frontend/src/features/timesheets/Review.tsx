@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {keepPreviousData,useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
-import {Button,DateStrip,Loading,PageHeading,TextArea,notify} from '../../ui/components/Elements';
+import {Button,DateStrip,Loading,PageHeading,TextArea,TextField,notify} from '../../ui/components/Elements';
 import {Dialog} from '../../ui/components/Widgets';
 import {Markdown} from '../../ui/components/Content';
 import {connectSplitPane} from '../chat/split-pane';
@@ -45,6 +45,8 @@ export function ReviewDetail({project,name,hash,projectView=false}:{
   project:string;name:string;hash:string;projectView?:boolean;
 }) {
   const [day,setDay]=useState(()=>initialDay(hash));
+  const [search,setSearch]=useState(()=>projectView?(new URLSearchParams(hash.split('?')[1]).get('q') ?? '').trim():'');
+  const [keyword,setKeyword]=useState(search);
   const [mode,setMode]=useState<'day'|'week'>('day');
   const [filter,setFilter]=useState(projectView?'all':'pending');
   const [sort,setSort]=useState({key:'date',direction:'desc'});
@@ -62,16 +64,16 @@ export function ReviewDetail({project,name,hash,projectView=false}:{
   const [start,end]=weekRange(day,mode);
   const range=new URLSearchParams({project,start,end});
   const rangeKey=range.toString();
-  const selectionKey=rangeKey+':'+filter;
+  const selectionKey=JSON.stringify([rangeKey,filter,search]);
   const selected=selection.scope===selectionKey?selection.rows:[];
   const activePage=selection.scope===selectionKey?page:0;
   const entriesPath=projectView?'/project-entries':'/review/entries';
   const query=useQuery({
     placeholderData:projectView?keepPreviousData:undefined,
-    queryKey:['timesheet','review',entriesPath,rangeKey,filter,sort,activePage,size],
-    queryFn:({signal})=>timesheet(entriesPath+'?'+new URLSearchParams({...Object.fromEntries(range),status:filter,sort:sort.key,dir:sort.direction,offset:String(activePage*size),limit:String(size)}),reviewPageSchema,{signal}),
+    queryKey:['timesheet','review',entriesPath,rangeKey,filter,search,sort,activePage,size],
+    queryFn:({signal})=>timesheet(entriesPath+'?'+new URLSearchParams({...Object.fromEntries(range),status:filter,...(search?{q:search}:{}),sort:sort.key,dir:sort.direction,offset:String(activePage*size),limit:String(size)}),reviewPageSchema,{signal}),
   });
-  const canReview=!projectView || query.data?.can_review===true;
+  const canReview=!search && (!projectView || query.data?.can_review===true);
   const totals=useQuery({enabled:canReview,queryKey:['timesheet','review-totals',rangeKey],queryFn:({signal})=>timesheet('/review/totals?'+range,totalsSchema,{signal})});
   const mutation=useMutation({
     mutationFn:(decision:Decision)=>timesheet('/review/decision',result,{method:'POST',body:{project,start,end,...decision}}),
@@ -83,7 +85,7 @@ export function ReviewDetail({project,name,hash,projectView=false}:{
     },
     onError:error=>{setFailure(errorText(error));void cache.invalidateQueries({queryKey:['timesheet','review']});},
   });
-  const pending=query.data?.items.filter(row=>row.status==='pending') ?? [];
+  const pending=query.data?.items.filter(row=>row.reviewable && row.status==='pending') ?? [];
   const checked=new Set(selected.map(row=>row.id));
   const count=Math.max(1,Math.ceil((query.data?.total ?? 0)/size));
   const row=overlay?.row;
@@ -100,6 +102,13 @@ export function ReviewDetail({project,name,hash,projectView=false}:{
   function openReject(targets:Target[],text='') {
     setFailure('');setRejectDraft(text);setOverlay({targets});
   }
+  function searchReports(value:string) {
+    setSearch(value.trim());
+    setPage(0);
+    setSelection({scope:'',rows:[]});
+    setOverlay(undefined);
+    setFailure('');
+  }
   function changeSort(key:string) {setSort({key,direction:sort.key===key && sort.direction==='asc'?'desc':'asc'});updatePage(0);}
   return <div className="ts-review-detail"><header className="ts-review-summary"><h2>{name}</h2>
     {canReview && totals.data && <dl>{[
@@ -107,14 +116,14 @@ export function ReviewDetail({project,name,hash,projectView=false}:{
       ['期间人天',personTime(totals.data.period_approved,8),'人天'],['期间未审核人时',hours(totals.data.period_pending),'小时'],
     ].map(([label,value,unit])=><div key={label}><dt>{label}</dt><dd><strong>{value}</strong> {unit}</dd></div>)}</dl>}
     {canReview && totals.isError && <p role="alert">{errorText(totals.error)}</p>}
-    <small>{start===end?start:start+' 至 '+end}{canReview && ' · 8 小时 = 1 人天 · 22 人天 = 1 人月'}</small>
+    <small>{search?'跨日期搜索结果（只读）':start===end?start:start+' 至 '+end}{canReview && ' · 8 小时 = 1 人天 · 22 人天 = 1 人月'}</small>
     </header>
     <div className="ts-review-tools"><h3>{projectView?'日报明细':'审阅明细'}</h3>
       <div className="ts-inline" aria-label="审核状态" role="group">{Object.entries(filters).map(([id,label])=>
         <Button key={id} tone={id==='pending'?'warning':id==='approved'?'success':id==='rejected'?'danger':'neutral'} aria-pressed={id===filter} onClick={()=>{setFilter(id);setPage(0);setSelection({scope:'',rows:[]});}}>{label}</Button>)}</div>
-      <div className="ts-inline" role="group" aria-label="审阅周期">{(['day','week'] as const).map(value=><Button key={value}
+      {!search && <><div className="ts-inline" role="group" aria-label="审阅周期">{(['day','week'] as const).map(value=><Button key={value}
         aria-pressed={mode===value} onClick={()=>{setMode(value);setPage(0);setSelection({scope:'',rows:[]});}}>{value==='day'?'按天':'按周'}</Button>)}</div>
-      <DateStrip mode={mode} value={day} onChange={value=>{setDay(value);setPage(0);setSelection({scope:'',rows:[]});}}/>
+      <DateStrip mode={mode} value={day} onChange={value=>{setDay(value);setPage(0);setSelection({scope:'',rows:[]});}}/></>}
       {canReview && <div className="ts-inline">
         {selected.length>0?<><span>已选 {selected.length} 条</span><Button onClick={()=>setSelection({scope:selectionKey,rows:[]})}>清除选择</Button></>:
           <Button tone="success" disabled={!totals.data?.period_pending || !['pending','all'].includes(filter) || mutation.isPending}
@@ -122,6 +131,14 @@ export function ReviewDetail({project,name,hash,projectView=false}:{
         <Button tone="success" disabled={!selected.length || mutation.isPending} onClick={()=>action('approved',selected)}>批量通过</Button>
         <Button tone="danger" disabled={!selected.length || mutation.isPending} onClick={()=>openReject(selected)}>批量拒绝</Button>
       </div>}
+      {projectView && <form className="ts-inline ts-report-search" role="search" aria-label="搜索项目日报" onSubmit={event=>{
+        event.preventDefault();
+        searchReports(keyword);
+      }}>
+        <TextField label="姓名或工作内容" type="search" maxLength={200} value={keyword} onChange={event=>setKeyword(event.target.value)}/>
+        <Button type="submit">跨日期搜索</Button>
+        {search && <Button type="button" onClick={()=>{setKeyword('');searchReports('');}}>清除搜索</Button>}
+      </form>}
     </div>
     {!overlay && failure && <p role="alert" className="ts-reason">{failure}</p>}
     {query.isPending || query.isPlaceholderData?<Loading/>:query.isError?<p role="alert">{errorText(query.error)} <Button onClick={()=>void query.refetch()}>重试</Button></p>:
@@ -132,17 +149,18 @@ export function ReviewDetail({project,name,hash,projectView=false}:{
           <Button onClick={()=>changeSort(id)}>{label} {id===sort.key?(sort.direction==='asc'?'↑':'↓'):'↕'}</Button></th>)}
         <th>工作内容</th><th>明天计划</th><th>工时</th><th>批注</th><th>{canReview?'操作':'审核状态'}</th></tr></thead><tbody>
         {query.data.items.map(item=><tr key={item.id}>
-          {canReview && <td><input type="checkbox" aria-label={'选择 '+item.person+' '+item.day} checked={checked.has(item.id)} disabled={item.status!=='pending'}
+          {canReview && <td><input type="checkbox" aria-label={'选择 '+item.person+' '+item.day} checked={checked.has(item.id)} disabled={!item.reviewable || item.status!=='pending'}
             onChange={e=>chooseRows([item],e.target.checked)}/></td>}
           <td>{item.person}</td><td><time dateTime={item.day}>{item.day}</time></td><td><Markdown renderedOnly source={item.work}/></td>
           <td className="ts-plan">{item.plan}</td><td>{item.status==='historical'?'—':hours(item.units)+' h'}</td>
           <td><Events events={item.events.filter(e=>e.text).slice(-1)}/>
             {item.events.filter(e=>e.text).length>1 && <details><summary>更早批注</summary><Events events={item.events.filter(e=>e.text).slice(0,-1)}/></details>}</td>
-          <td><div className="ts-inline">{canReview && item.status==='pending'?<>
+          <td><div className="ts-inline">{canReview && item.reviewable && item.status==='pending'?<>
             <Button tone="success" disabled={mutation.isPending} onClick={()=>action('approved',[item])}>通过</Button>
             <Button tone="danger" disabled={mutation.isPending} onClick={()=>openReject([item])}>拒绝</Button>
           </>:<ReportStatus status={item.status}/>}
-            {canReview && item.status!=='historical' && <Button tone="info" onClick={()=>{setComment('');setFailure('');setOverlay({row:item});}}>批注</Button>}</div>
+            {canReview && !item.reviewable && item.status!=='historical' && <small>休息日 · 只读</small>}
+            {canReview && item.reviewable && <Button tone="info" onClick={()=>{setComment('');setFailure('');setOverlay({row:item});}}>批注</Button>}</div>
           </td></tr>)}
         {!query.data.items.length && <tr><td colSpan={canReview?8:7}>当前筛选范围内暂无明细。</td></tr>}
       </tbody></table></div>

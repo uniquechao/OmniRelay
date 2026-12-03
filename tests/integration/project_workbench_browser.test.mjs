@@ -72,10 +72,12 @@ async function fixture(page) {
       assert.equal(url.searchParams.get('project'), project.id);
       assert.equal(url.searchParams.get('start'), '2026-11-19');
       assert.equal(url.searchParams.get('end'), '2026-11-19');
+      if (url.searchParams.has('q')) assert.equal(url.searchParams.get('q'), '验收');
+
       return respond({can_review:false, ...list([{
         id:'entry-1', project_id:project.id, project_name:project.name, units:400,
         work:'交付验收记录', plan:'复核', status:'pending', events:[],
-        day:'2026-11-19', person:'成员甲', version:1,
+        day:'2026-11-19', person:'成员甲', version:1, reviewable:false,
       }])});
     }
     if (path === '/api/v1/projects' && url.searchParams.get('page_size') === '100')
@@ -643,6 +645,14 @@ test('项目日报明细在桌面和窄屏主题下可读', { skip: !moduleName 
       assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
       assert.equal(await table.getByRole('checkbox').count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.getByRole('searchbox', {name:'姓名或工作内容'}).fill('验收');
+      const searchRead = page.waitForResponse(response=>new URL(response.url()).searchParams.get('q')==='验收');
+      await page.getByRole('button', {name:'跨日期搜索'}).click();
+      await searchRead;
+      await page.getByText('跨日期搜索结果（只读）', {exact:true}).waitFor();
+      await table.getByText('交付验收记录', {exact:true}).waitFor();
+      await page.getByRole('button', {name:'清除搜索'}).click();
+      await page.getByRole('button', {name:'按天',exact:true}).waitFor();
       assert.deepEqual(f.errors, []);
       await page.close();
     }

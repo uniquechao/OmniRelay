@@ -59,6 +59,7 @@
 .ts-review-summary dt { color: var(--or-text-secondary); font-size: 12px; }
 .ts-review-summary dd { margin: 0; }
 .ts-review-tools { display:flex; align-items:center; flex-wrap:wrap; gap: 6px; border-block: 1px solid var(--or-border); padding:6px 0; margin-block: 8px; }
+.ts-review-tools .ts-report-search { flex-basis: 100%; align-items: end; }
 .ts-review-tools .date-strip { width: min(100%,280px); }
 .ts-review-tools button, .ts-table-scroll button, .ts-pagination button { padding: 4px 8px; font-size: 13px; }
 .ts-table-scroll { overflow: auto; border: 1px solid var(--or-border); border-radius: 7px; }

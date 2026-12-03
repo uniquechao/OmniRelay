@@ -9,7 +9,9 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/uniquechao/OmniRelay/internal/identity"
@@ -149,7 +151,11 @@ func (s *Service) Register(mux *http.ServeMux, auth func(http.ResponseWriter, *h
 			if err1 != nil || err2 != nil || offset < 0 || offset > 1_000_000 || (limit != 10 && limit != 20 && limit != 50) {
 				return nil, errInput
 			}
-			page := paging{Status: q.Get("status"), Sort: q.Get("sort"), Direction: q.Get("dir"), Offset: offset, Limit: limit, ProjectView: projectView}
+			search := strings.TrimSpace(q.Get("q"))
+			if (!projectView && search != "") || utf8.RuneCountInString(search) > 200 {
+				return nil, errInput
+			}
+			page := paging{Search: search, Status: q.Get("status"), Sort: q.Get("sort"), Direction: q.Get("dir"), Offset: offset, Limit: limit, ProjectView: projectView}
 			var out reviewPage
 			err = s.read(r.Context(), func(tx pgx.Tx) error {
 				out, err = s.reviewEntries(r.Context(), tx, actor, window, page)
