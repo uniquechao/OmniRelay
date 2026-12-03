@@ -651,8 +651,22 @@ test('项目日报明细在桌面和窄屏主题下可读', { skip: !moduleName 
       await searchRead;
       await page.getByText('跨日期搜索结果（只读）', {exact:true}).waitFor();
       await table.getByText('交付验收记录', {exact:true}).waitFor();
+      const currentParams = () => new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+      assert.equal(currentParams().get('q'), '验收');
+      assert.equal(currentParams().get('day'), '2026-11-19');
+      if (width === 1366 && theme === 'light') {
+        await page.reload();
+        await page.getByText('跨日期搜索结果（只读）', {exact:true}).waitFor();
+        await table.getByText('交付验收记录', {exact:true}).waitFor();
+        assert.equal(await page.getByRole('searchbox', {name:'姓名或工作内容'}).inputValue(), '验收');
+      }
       await page.getByRole('button', {name:'清除搜索'}).click();
+      assert.equal(currentParams().has('q'), false);
+      assert.equal(currentParams().get('day'), '2026-11-19');
+      if (width === 1366 && theme === 'light') await page.reload();
       await page.getByRole('button', {name:'按天',exact:true}).waitFor();
+      await table.getByText('交付验收记录', {exact:true}).waitFor();
+      assert.equal(await page.getByRole('searchbox', {name:'姓名或工作内容'}).inputValue(), '');
       assert.deepEqual(f.errors, []);
       await page.close();
     }

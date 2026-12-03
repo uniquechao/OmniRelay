@@ -103,7 +103,15 @@ export function ReviewDetail({project,name,hash,projectView=false}:{
     setFailure('');setRejectDraft(text);setOverlay({targets});
   }
   function searchReports(value:string) {
-    setSearch(value.trim());
+    const query = value.trim();
+    const url = new URL(location.href);
+    const [path, currentQuery] = url.hash.split('?');
+    const params = new URLSearchParams(currentQuery);
+    if (query) params.set('q', query);
+    else params.delete('q');
+    url.hash = path + (params.size ? '?' + params : '');
+    history.replaceState(history.state, '', url);
+    setSearch(query);
     setPage(0);
     setSelection({scope:'',rows:[]});
     setOverlay(undefined);

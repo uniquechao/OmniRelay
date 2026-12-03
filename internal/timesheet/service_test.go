@@ -198,7 +198,7 @@ func TestProjectEntriesHTTPKeepsSubmissionsVisibleAndScoped(t *testing.T) {
 		VALUES ('tenant','app','manager','2026-12-02','web',now()),
 			('tenant','app','member','2026-12-02','web',now());
 		INSERT INTO timesheet_entries (tenant_key,app_id,account_id,work_date,position,project_id,units,work,plan,status)
-		VALUES ('tenant','app','manager','2026-12-02',0,'alpha',400,'经理验收材料','明日跟进','approved'),
+		VALUES ('tenant','app','manager','2026-12-02',0,'alpha',400,'设备验收材料','明日跟进','approved'),
 			('tenant','app','member','2026-12-02',0,'alpha',400,'成员验收材料','明日跟进','pending');`)
 	if err != nil {
 		t.Fatal(err)
@@ -254,7 +254,7 @@ func TestProjectEntriesHTTPKeepsSubmissionsVisibleAndScoped(t *testing.T) {
 		t.Fatalf("cross-date text search: %+v", page)
 	}
 	get(manager, entries+otherDate+"&q=经理", &page)
-	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].Work != "经理验收材料" {
+	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].Work != "设备验收材料" {
 		t.Fatalf("author search: %+v", page)
 	}
 	get(member, entries+otherDate+"&q=经理", &page)
