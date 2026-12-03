@@ -1,8 +1,8 @@
+import { ReviewDetail } from '../timesheets/Review'
 import { z } from '../../api/validation.ts'
 import {
   overviewSchema,
   briefingSchema,
-  reportSchema,
   sourceTaskSchema,
   meetingSchema,
   connectionSchema,
@@ -334,12 +334,14 @@ export function ProjectPanels({
   data: raw,
   people,
   openSettings,
+  projectName,
   request,
   signal,
 }: {
   route: ProjectRoute
   data: unknown
   people: Map<string, string>
+  projectName: string
   openSettings: (trigger: HTMLElement) => void
   request: ProjectRequest
   signal: AbortSignal
@@ -458,7 +460,7 @@ export function ProjectPanels({
   if (tab === 'reports') {
     const nav = (
       <nav className="pr-segment" aria-label="日报视图">
-        {['成员日报', '项目简报'].map((name, i) => (
+        {['日报明细', '项目简报'].map((name, i) => (
           <a
             key={name}
             href={base + '/reports' + (i ? '/brief' : '')}
@@ -486,25 +488,14 @@ export function ProjectPanels({
         </>
       )
     }
-    const data = z.object({ items: z.array(reportSchema), total: z.number() }).parse(raw)
     return (
       <>
         {nav}
-        <Panel title="成员日报">
-          <Search route={route} />
-          <Table
-            headers={['成员', '工作日', '日报', '提交状态']}
-            items={data.items}
-            empty="暂无成员日报。"
-            cells={(r) => [
-              r.person_name,
-              r.work_date,
-              r.note,
-              r.submission_state === 'pending' ? '待提交' : label(r.submission_state),
-            ]}
-          />
-          <Pager route={route} total={data.total} />
-        </Panel>
+        <div className="ts-page">
+          <section className="sheet ts-project-review">
+            <ReviewDetail key={id} project={id} name={projectName} hash={route.hash} projectView />
+          </section>
+        </div>
       </>
     )
   }

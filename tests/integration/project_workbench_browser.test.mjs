@@ -68,6 +68,16 @@ async function fixture(page) {
         access: { navigation: { workbench: true }, default_route: '/#/workbench' },
       });
     if (path === '/api/v1/me/followed-projects') return respond(list(followed && !deny ? [project] : []));
+    if (path === '/api/v1/timesheets/project-entries') {
+      assert.equal(url.searchParams.get('project'), project.id);
+      assert.equal(url.searchParams.get('start'), '2026-11-19');
+      assert.equal(url.searchParams.get('end'), '2026-11-19');
+      return respond({can_review:false, ...list([{
+        id:'entry-1', project_id:project.id, project_name:project.name, units:400,
+        work:'交付验收记录', plan:'复核', status:'pending', events:[],
+        day:'2026-11-19', person:'成员甲', version:1,
+      }])});
+    }
     if (path === '/api/v1/projects' && url.searchParams.get('page_size') === '100')
       return respond(list([project]));
     if (path === '/api/v1/projects')
@@ -95,10 +105,6 @@ async function fixture(page) {
         },
         members: directory,
         meetings: list([{title:'交付纪要',kind:'minutes',resource_token:'m-1',category:'minutes',created_at:'2026-11-19T00:00:00Z'}]),
-        reports: {
-          ...list([{ person_name: '成员甲', work_date: '2026-11-19', submission_state: 'submitted' }]),
-          coverage: { state: 'partial' },
-        },
       };
       if (section === 'task-candidates') return respond({items:[],next_cursor:null,total:0});
       if (section === 'board') return respond(boardResponse(project.id));
@@ -623,6 +629,26 @@ test('工作台与 Bot 共用居中宽度和左上对齐线', { skip: !moduleNam
   }
 });
 
+test('项目日报明细在桌面和窄屏主题下可读', { skip: !moduleName }, async (t) => {
+  const browser = await require(moduleName).chromium.launch({ executablePath: process.env.OMNIRELAY_CHROME });
+  t.after(() => browser.close());
+  for (const width of [1366, 390]) {
+    for (const theme of ['light', 'dark']) {
+      const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: theme });
+      const f = await fixture(page);
+      await page.goto(origin + '/?theme=' + theme + '#/projects/p-21/reports?day=2026-11-19');
+      const table = page.getByRole('table', {name:'日报明细'});
+      await table.getByText('交付验收记录', {exact:true}).waitFor();
+      await table.getByText('提交待审核', {exact:true}).waitFor();
+      assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+      assert.equal(await table.getByRole('checkbox').count(), 0);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.deepEqual(f.errors, []);
+      await page.close();
+    }
+  }
+});
+
 test('项目导航、来源深链、返回恢复与权限状态', { skip: !moduleName }, async (t) => {
   const browser = await require(moduleName).chromium.launch({ executablePath: process.env.OMNIRELAY_CHROME });
   t.after(() => browser.close());
@@ -705,9 +731,6 @@ test('项目导航、来源深链、返回恢复与权限状态', { skip: !modul
       await visible('已生成');
       await go(path + 'reports/brief/r-1');
       await visible('已送达');
-      await go(path + 'reports');
-      await visible('部分数据暂不可用。');
-      await visible('已提交');
       await go(path + 'tasks?task_layout=list&task_q=验收&task_owner=成员甲&task_milestone=m1');
       await page.getByRole('searchbox',{name:'搜索任务'}).waitFor();
       assert.equal(await page.getByRole('searchbox',{name:'搜索任务'}).inputValue(),'验收');

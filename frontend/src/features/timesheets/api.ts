@@ -19,7 +19,7 @@ export const calendarSchema=z.array(z.object({
   day:z.string(), kind:z.enum(['missing','partial','off','complete','approved','rejected','future']), units:z.number(),
 }));
 export const reviewRowSchema=lineSchema.extend({day:z.string(),person:z.string(),version:z.number().int()});
-export const reviewPageSchema=z.object({items:z.array(reviewRowSchema),total:z.number().int()});
+export const reviewPageSchema=z.object({items:z.array(reviewRowSchema),total:z.number().int(),can_review:z.boolean()});
 export const totalsSchema=z.object({approved:z.number(),period_approved:z.number(),period_pending:z.number()});
 export const scopeSchema=z.object({
   version:z.number(), departments:z.array(z.object({id,name:z.string(),parent_id:z.string()})),

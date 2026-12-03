@@ -143,6 +143,7 @@ function ProjectContent({
       {contentRoute.tab === 'feishu' && <a href={base + '/bot'}>返回 Bot 对话</a>}
       <ProjectPanels
         route={contentRoute}
+        projectName={project?.name || id}
         {...{ data: raw, request, signal, openSettings }}
         people={new Map(directory.map((m) => [m.id, m.display_name]))}
       />

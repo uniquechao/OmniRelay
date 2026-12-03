@@ -113,13 +113,6 @@ export const sourceTaskSchema = z.object({
   owner_member_id: maybe,
   ...deadline,
 })
-export const reportSchema = z.object({
-  id: text.optional(),
-  person_name: maybe,
-  work_date: maybe,
-  note: maybe,
-  submission_state: text,
-})
 export const meetingSchema = z.object({
   id: text.optional(),
   kind: text,

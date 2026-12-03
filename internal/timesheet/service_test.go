@@ -161,7 +161,7 @@ func TestTimesheetLifecycleAndReviewBoundaries(t *testing.T) {
 	}
 	window, _ := parseRange("alpha", "2026-11-30", "2026-12-06")
 	err = s.read(ctx, func(tx pgx.Tx) error {
-		page, err := s.reviewEntries(ctx, tx, manager, window, paging{"pending", "member", "asc", 0, 10})
+		page, err := s.reviewEntries(ctx, tx, manager, window, paging{Status: "pending", Sort: "member", Direction: "asc", Limit: 10})
 		if err != nil || page.Total != 1 || page.Items[0].Version != 3 {
 			t.Fatalf("review page: %+v %v", page, err)
 		}
@@ -185,6 +185,66 @@ func TestTimesheetLifecycleAndReviewBoundaries(t *testing.T) {
 	request.Period = true
 	if n, err := s.decide(ctx, manager, request); err != nil || n != 1 {
 		t.Fatalf("period decision: %d %v", n, err)
+	}
+}
+
+func TestProjectEntriesKeepHistoricalReportsReadOnlyAndScoped(t *testing.T) {
+	s, admin, manager, member := fixture(t)
+	ctx := t.Context()
+	_, err := s.DB.Exec(ctx, `INSERT INTO timesheet_reports
+		(tenant_key,app_id,account_id,work_date,channel,submitted_at)
+		VALUES ('tenant','app','manager','2026-12-01','legacy',now()),
+			('tenant','app','member','2026-12-01','legacy',now());
+		INSERT INTO timesheet_entries (tenant_key,app_id,account_id,work_date,position,project_id,units,work,plan,status)
+		VALUES ('tenant','app','manager','2026-12-01',0,'alpha',0,'经理的历史日报','','historical'),
+			('tenant','app','member','2026-12-01',0,'alpha',0,'成员的历史日报','','historical');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	window, err := parseRange("alpha", "2026-12-01", "2026-12-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var historical target
+	if err := s.read(ctx, func(tx pgx.Tx) error {
+		page := paging{Status: "all", Sort: "member", Direction: "asc", Limit: 10, ProjectView: true}
+		for _, actor := range []identity.Principal{admin, manager, member} {
+			wantReview := actor.AccountID != member.AccountID
+			wantCount := 2
+			if !wantReview {
+				wantCount = 1
+			}
+			got, err := s.reviewEntries(ctx, tx, actor, window, page)
+			if err != nil || got.Total != wantCount || len(got.Items) != wantCount || got.CanReview != wantReview {
+				t.Fatalf("%s project entries: %+v %v", actor.AccountID, got, err)
+			}
+			if !wantReview {
+				if got.Items[0].Work != "成员的历史日报" {
+					t.Fatalf("member read another person's report: %+v", got)
+				}
+				historical = target{got.Items[0].ID, got.Items[0].Version}
+			}
+		}
+		otherProject := window
+		otherProject.Project = "beta"
+		if _, err := s.reviewEntries(ctx, tx, manager, otherProject, page); !errors.Is(err, errForbidden) {
+			t.Fatalf("manager read an unrelated project: %v", err)
+		}
+		page.ProjectView = false
+		got, err := s.reviewEntries(ctx, tx, manager, window, page)
+		if err != nil || got.Total != 0 {
+			t.Fatalf("historical reports in global review: %+v %v", got, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.decide(ctx, manager, decision{
+		Project: "alpha", Start: "2026-12-01", End: "2026-12-01",
+		Action: "comment", Text: "历史日报应保持只读", Targets: []target{historical},
+	})
+	if !errors.Is(err, errForbidden) {
+		t.Fatalf("manager wrote to a historical report: %v", err)
 	}
 }
 

@@ -106,7 +106,7 @@ function endpoint(route: ProjectRoute) {
   const { id, tab, parts, params } = route
   const root = '/api/v1/projects'
   const query = new URLSearchParams()
-  if ((tab === 'meetings' && !parts.length) || (tab === 'reports' && parts.length < 2)) {
+  if ((tab === 'meetings' && !parts.length) || (tab === 'reports' && parts.length === 1)) {
     query.set('page', String(pageNumber(params)))
     query.set('page_size', '25')
   }
@@ -161,9 +161,10 @@ export async function loadProjectWorkspace(
   function readContent() {
     if (tab === 'overview') return overview
     if (['bot', 'docs', 'chats'].includes(contentRoute.tab)) return
+    if (tab === 'reports' && !parts.length) return
     if (board) return read(base + '/board?limit=1')
     const response = read(endpoint(contentRoute))
-    return tab === 'members' || (tab === 'reports' && !parts.length) || tab === 'meetings'
+    return tab === 'members' || tab === 'meetings'
       ? response.then((raw) => z.object({ data: z.unknown() }).parse(raw).data)
       : response
   }
