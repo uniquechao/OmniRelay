@@ -1,9 +1,10 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
-import {Button,DateStrip,Loading,PageHeading,TextArea,notify} from '../../ui/components/Elements';
+import {keepPreviousData,useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
+import {Button,DateStrip,Loading,PageHeading,TextArea,TextField,notify} from '../../ui/components/Elements';
 import {Dialog} from '../../ui/components/Widgets';
 import {Markdown} from '../../ui/components/Content';
 import {connectSplitPane} from '../chat/split-pane';
+import {withQuery} from '../projects/projects';
 import {z} from '../../api/validation';
 import {errorText,hours,initialDay,projectSchema,reviewPageSchema,statuses,timesheet,totalsSchema,weekRange,type ReviewRow} from './api';
 import {Events,ReportStatus} from './Reports';
@@ -41,10 +42,14 @@ export function ReviewPage({hash}:{hash:string}) {
     </section>:<p className="sheet" role="status">暂无可审阅的项目。</p>}
   </section>;
 }
-function ReviewDetail({project,name,hash}:{project:string;name:string;hash:string}) {
+export function ReviewDetail({project,name,hash,projectView=false}:{
+  project:string;name:string;hash:string;projectView?:boolean;
+}) {
   const [day,setDay]=useState(()=>initialDay(hash));
+  const [search,setSearch]=useState(()=>projectView?(new URLSearchParams(hash.split('?')[1]).get('q') ?? '').trim():'');
+  const [keyword,setKeyword]=useState(search);
   const [mode,setMode]=useState<'day'|'week'>('day');
-  const [filter,setFilter]=useState('pending');
+  const [filter,setFilter]=useState(projectView?'all':'pending');
   const [sort,setSort]=useState({key:'date',direction:'desc'});
   const [page,setPage]=useState(0);
   const [size,setSize]=useState(10);
@@ -60,14 +65,17 @@ function ReviewDetail({project,name,hash}:{project:string;name:string;hash:strin
   const [start,end]=weekRange(day,mode);
   const range=new URLSearchParams({project,start,end});
   const rangeKey=range.toString();
-  const selectionKey=rangeKey+':'+filter;
+  const selectionKey=JSON.stringify([rangeKey,filter,search]);
   const selected=selection.scope===selectionKey?selection.rows:[];
   const activePage=selection.scope===selectionKey?page:0;
+  const entriesPath=projectView?'/project-entries':'/review/entries';
   const query=useQuery({
-    queryKey:['timesheet','review',rangeKey,filter,sort,activePage,size],
-    queryFn:({signal})=>timesheet('/review/entries?'+new URLSearchParams({...Object.fromEntries(range),status:filter,sort:sort.key,dir:sort.direction,offset:String(activePage*size),limit:String(size)}),reviewPageSchema,{signal}),
+    placeholderData:projectView?keepPreviousData:undefined,
+    queryKey:['timesheet','review',entriesPath,rangeKey,filter,search,sort,activePage,size],
+    queryFn:({signal})=>timesheet(entriesPath+'?'+new URLSearchParams({...Object.fromEntries(range),status:filter,...(search?{q:search}:{}),sort:sort.key,dir:sort.direction,offset:String(activePage*size),limit:String(size)}),reviewPageSchema,{signal}),
   });
-  const totals=useQuery({queryKey:['timesheet','review-totals',rangeKey],queryFn:({signal})=>timesheet('/review/totals?'+range,totalsSchema,{signal})});
+  const canReview=!search && (!projectView || query.data?.can_review===true);
+  const totals=useQuery({enabled:canReview,queryKey:['timesheet','review-totals',rangeKey],queryFn:({signal})=>timesheet('/review/totals?'+range,totalsSchema,{signal})});
   const mutation=useMutation({
     mutationFn:(decision:Decision)=>timesheet('/review/decision',result,{method:'POST',body:{project,start,end,...decision}}),
     onSuccess:response=>{
@@ -78,7 +86,7 @@ function ReviewDetail({project,name,hash}:{project:string;name:string;hash:strin
     },
     onError:error=>{setFailure(errorText(error));void cache.invalidateQueries({queryKey:['timesheet','review']});},
   });
-  const pending=query.data?.items.filter(row=>row.status==='pending') ?? [];
+  const pending=query.data?.items.filter(row=>row.reviewable && row.status==='pending') ?? [];
   const checked=new Set(selected.map(row=>row.id));
   const count=Math.max(1,Math.ceil((query.data?.total ?? 0)/size));
   const row=overlay?.row;
@@ -95,51 +103,73 @@ function ReviewDetail({project,name,hash}:{project:string;name:string;hash:strin
   function openReject(targets:Target[],text='') {
     setFailure('');setRejectDraft(text);setOverlay({targets});
   }
+  function searchReports(value:string) {
+    const query = value.trim();
+    const [path, currentQuery] = location.hash.split('?');
+    const params = new URLSearchParams(currentQuery);
+    if (query) params.set('q', query);
+    else params.delete('q');
+    history.replaceState(history.state, '', withQuery(path, params));
+    setSearch(query);
+    setPage(0);
+    setSelection({scope:'',rows:[]});
+    setOverlay(undefined);
+    setFailure('');
+  }
   function changeSort(key:string) {setSort({key,direction:sort.key===key && sort.direction==='asc'?'desc':'asc'});updatePage(0);}
   return <div className="ts-review-detail"><header className="ts-review-summary"><h2>{name}</h2>
-    {totals.data && <dl>{[
+    {canReview && totals.data && <dl>{[
       ['累计人天',personTime(totals.data.approved,8),'人天'],['累计人月',personTime(totals.data.approved,176),'人月'],
       ['期间人天',personTime(totals.data.period_approved,8),'人天'],['期间未审核人时',hours(totals.data.period_pending),'小时'],
     ].map(([label,value,unit])=><div key={label}><dt>{label}</dt><dd><strong>{value}</strong> {unit}</dd></div>)}</dl>}
-    {totals.isError && <p role="alert">{errorText(totals.error)}</p>}
-    <small>{start===end?start:start+' 至 '+end} · 8 小时 = 1 人天 · 22 人天 = 1 人月</small>
+    {canReview && totals.isError && <p role="alert">{errorText(totals.error)}</p>}
+    <small>{search?'跨日期搜索结果（只读）':start===end?start:start+' 至 '+end}{canReview && ' · 8 小时 = 1 人天 · 22 人天 = 1 人月'}</small>
     </header>
-    <div className="ts-review-tools"><h3>审阅明细</h3>
+    <div className="ts-review-tools"><h3>{projectView?'日报明细':'审阅明细'}</h3>
       <div className="ts-inline" aria-label="审核状态" role="group">{Object.entries(filters).map(([id,label])=>
         <Button key={id} tone={id==='pending'?'warning':id==='approved'?'success':id==='rejected'?'danger':'neutral'} aria-pressed={id===filter} onClick={()=>{setFilter(id);setPage(0);setSelection({scope:'',rows:[]});}}>{label}</Button>)}</div>
-      <div className="ts-inline" role="group" aria-label="审阅周期">{(['day','week'] as const).map(value=><Button key={value}
+      {!search && <><div className="ts-inline" role="group" aria-label="审阅周期">{(['day','week'] as const).map(value=><Button key={value}
         aria-pressed={mode===value} onClick={()=>{setMode(value);setPage(0);setSelection({scope:'',rows:[]});}}>{value==='day'?'按天':'按周'}</Button>)}</div>
-      <DateStrip mode={mode} value={day} onChange={value=>{setDay(value);setPage(0);setSelection({scope:'',rows:[]});}}/>
-      <div className="ts-inline">
+      <DateStrip mode={mode} value={day} onChange={value=>{setDay(value);setPage(0);setSelection({scope:'',rows:[]});}}/></>}
+      {canReview && <div className="ts-inline">
         {selected.length>0?<><span>已选 {selected.length} 条</span><Button onClick={()=>setSelection({scope:selectionKey,rows:[]})}>清除选择</Button></>:
           <Button tone="success" disabled={!totals.data?.period_pending || !['pending','all'].includes(filter) || mutation.isPending}
             onClick={()=>action('approved',[],'',true)}>通过本{mode==='day'?'日':'周'}</Button>}
         <Button tone="success" disabled={!selected.length || mutation.isPending} onClick={()=>action('approved',selected)}>批量通过</Button>
         <Button tone="danger" disabled={!selected.length || mutation.isPending} onClick={()=>openReject(selected)}>批量拒绝</Button>
-      </div>
+      </div>}
+      {projectView && <form className="ts-inline ts-report-search" role="search" aria-label="搜索项目日报" onSubmit={event=>{
+        event.preventDefault();
+        searchReports(keyword);
+      }}>
+        <TextField label="姓名或工作内容" type="search" maxLength={200} value={keyword} onChange={event=>setKeyword(event.target.value)}/>
+        <Button type="submit">跨日期搜索</Button>
+        {search && <Button type="button" onClick={()=>{setKeyword('');searchReports('');}}>清除搜索</Button>}
+      </form>}
     </div>
     {!overlay && failure && <p role="alert" className="ts-reason">{failure}</p>}
-    {query.isPending?<Loading/>:query.isError?<p role="alert">{errorText(query.error)} <Button onClick={()=>void query.refetch()}>重试</Button></p>:
-      <><div className="ts-table-scroll"><table aria-label="工时审阅明细"><thead><tr>
-        <th><input type="checkbox" aria-label="选择本页待审明细" disabled={!pending.length} checked={pending.length>0 && pending.every(r=>checked.has(r.id))}
-          onChange={e=>chooseRows(pending,e.target.checked)}/></th>
+    {query.isPending || query.isPlaceholderData?<Loading/>:query.isError?<p role="alert">{errorText(query.error)} <Button onClick={()=>void query.refetch()}>重试</Button></p>:
+      <><div className="ts-table-scroll"><table className={canReview?undefined:'ts-read-only'} aria-label={projectView?'日报明细':'工时审阅明细'}><thead><tr>
+        {canReview && <th><input type="checkbox" aria-label="选择本页待审明细" disabled={!pending.length} checked={pending.length>0 && pending.every(r=>checked.has(r.id))}
+          onChange={e=>chooseRows(pending,e.target.checked)}/></th>}
         {([['member','姓名'],['date','日期']] as const).map(([id,label])=><th key={id} aria-sort={id===sort.key?(sort.direction==='asc'?'ascending':'descending'):'none'}>
           <Button onClick={()=>changeSort(id)}>{label} {id===sort.key?(sort.direction==='asc'?'↑':'↓'):'↕'}</Button></th>)}
-        <th>工作内容</th><th>明天计划</th><th>工时</th><th>批注</th><th>操作</th></tr></thead><tbody>
+        <th>工作内容</th><th>明天计划</th><th>工时</th><th>批注</th><th>{canReview?'操作':'审核状态'}</th></tr></thead><tbody>
         {query.data.items.map(item=><tr key={item.id}>
-          <td><input type="checkbox" aria-label={'选择 '+item.person+' '+item.day} checked={checked.has(item.id)} disabled={item.status!=='pending'}
-            onChange={e=>chooseRows([item],e.target.checked)}/></td>
+          {canReview && <td><input type="checkbox" aria-label={'选择 '+item.person+' '+item.day} checked={checked.has(item.id)} disabled={!item.reviewable || item.status!=='pending'}
+            onChange={e=>chooseRows([item],e.target.checked)}/></td>}
           <td>{item.person}</td><td><time dateTime={item.day}>{item.day}</time></td><td><Markdown renderedOnly source={item.work}/></td>
-          <td className="ts-plan">{item.plan}</td><td>{hours(item.units)} h</td>
+          <td className="ts-plan">{item.plan}</td><td>{item.status==='historical'?'—':hours(item.units)+' h'}</td>
           <td><Events events={item.events.filter(e=>e.text).slice(-1)}/>
             {item.events.filter(e=>e.text).length>1 && <details><summary>更早批注</summary><Events events={item.events.filter(e=>e.text).slice(0,-1)}/></details>}</td>
-          <td><div className="ts-inline">{item.status==='pending'?<>
+          <td><div className="ts-inline">{canReview && item.reviewable && item.status==='pending'?<>
             <Button tone="success" disabled={mutation.isPending} onClick={()=>action('approved',[item])}>通过</Button>
             <Button tone="danger" disabled={mutation.isPending} onClick={()=>openReject([item])}>拒绝</Button>
           </>:<ReportStatus status={item.status}/>}
-            <Button tone="info" onClick={()=>{setComment('');setFailure('');setOverlay({row:item});}}>批注</Button></div>
+            {canReview && !item.reviewable && item.status!=='historical' && <small>休息日 · 只读</small>}
+            {canReview && item.reviewable && <Button tone="info" onClick={()=>{setComment('');setFailure('');setOverlay({row:item});}}>批注</Button>}</div>
           </td></tr>)}
-        {!query.data.items.length && <tr><td colSpan={8}>当前筛选范围内暂无明细。</td></tr>}
+        {!query.data.items.length && <tr><td colSpan={canReview?8:7}>当前筛选范围内暂无明细。</td></tr>}
       </tbody></table></div>
       <footer className="ts-inline ts-between ts-pagination"><span>共 {query.data.total} 条</span><div className="ts-inline">
         <label>每页 <select value={size} onChange={e=>{setSize(Number(e.target.value));updatePage(0);}}>{[10,20,50].map(n=><option key={n}>{n}</option>)}</select> 条</label>

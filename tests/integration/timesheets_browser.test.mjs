@@ -107,6 +107,19 @@ test('工时日报正式网页和飞书 H5 经同一服务完成跨角色填报�
   assert.equal(projectReport.status(),200,await projectReport.text());
   assert.deepEqual((await projectReport.json()).data.items.map(item=>item.note),['**完成第一项**']);
 
+  const projectDetails='projects/acceptance-project/reports?day='+day;
+  await route(member,projectDetails,'日报明细');
+  const memberDetails=member.getByRole('table',{name:'日报明细'});
+  await memberDetails.getByText('完成第一项',{exact:true}).waitFor();
+  assert.equal(await memberDetails.getByRole('button',{name:'批注',exact:true}).count(),0);
+  assert.equal(await memberDetails.getByRole('checkbox').count(),0);
+  await member.setViewportSize({width:390,height:844});
+  assert.ok(await member.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await capture(member,'project-details-mobile');
+  await member.setViewportSize(desktop);
+  await member.getByRole('link',{name:'项目简报',exact:true}).click();
+  await member.getByRole('heading',{name:'项目简报',exact:true}).waitFor();
+
   const manager=await login('project_operator','timesheets/review?day='+day,desktop);
   const list=manager.locator('#timesheet-review');
   await list.getByRole('button',{name:/北辰交付项目/}).waitFor();
@@ -115,8 +128,18 @@ test('工时日报正式网页和飞书 H5 经同一服务完成跨角色填报�
   await manager.emulateMedia({reducedMotion:'reduce'});
   await manager.getByRole('button',{name:'切换深色主题'}).filter({visible:true}).click();
   assert.equal(await manager.locator('html').getAttribute('data-theme'),'dark');
+  const globalDetails=list.getByRole('table',{name:'工时审阅明细'});
+  await globalDetails.getByText('完成第一项',{exact:true}).waitFor();
+  const reviewColumns=await globalDetails.getByRole('columnheader').allTextContents();
   await capture(manager,'review-desktop-dark');
-  await list.getByRole('button',{name:'批注',exact:true}).click();
+  await route(manager,projectDetails,'日报明细');
+  const details=manager.getByRole('table',{name:'日报明细'});
+  await details.getByText('完成第一项',{exact:true}).waitFor();
+  assert.deepEqual(await details.getByRole('columnheader').allTextContents(),reviewColumns);
+  await manager.getByRole('button',{name:'按周',exact:true}).click();
+  await details.getByText('完成第一项',{exact:true}).waitFor();
+  await capture(manager,'project-details-desktop-dark');
+  await details.getByRole('button',{name:'批注',exact:true}).click();
   const dialog=manager.getByRole('dialog',{name:'日报批注'});
   await dialog.locator('strong').filter({hasText:'完成第一项'}).waitFor();
   await dialog.getByRole('textbox',{name:'批注意见'}).fill('列出验收细项');
@@ -124,6 +147,10 @@ test('工时日报正式网页和飞书 H5 经同一服务完成跨角色填报�
   const reject=manager.getByRole('dialog',{name:'拒绝工时'});
   assert.equal(await reject.getByRole('textbox',{name:'拒绝原因'}).inputValue(),'列出验收细项');
   await write(manager,'/review/decision','POST',reject.getByRole('button',{name:'确认拒绝'}));
+
+  await route(manager,'timesheets/review?day='+day,'工时审阅');
+  await manager.getByRole('button',{name:'拒绝',exact:true}).first().click();
+  await manager.getByRole('table',{name:'工时审阅明细'}).getByText('列出验收细项',{exact:true}).waitFor();
 
   await route(admin,'timesheets/review?day='+day+'&project=other-project','工时审阅');
   await write(admin,'/review/decision','POST',admin.getByRole('button',{name:'通过本日',exact:true}));

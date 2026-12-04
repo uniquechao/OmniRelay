@@ -9,7 +9,9 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/uniquechao/OmniRelay/internal/identity"
@@ -137,25 +139,33 @@ func (s *Service) Register(mux *http.ServeMux, auth func(http.ResponseWriter, *h
 		})
 		return out, err
 	})
-	handle("GET", "/review/entries", func(_ http.ResponseWriter, r *http.Request, actor identity.Principal) (any, error) {
-		q := r.URL.Query()
-		window, err := parseRange(q.Get("project"), q.Get("start"), q.Get("end"))
-		if err != nil {
-			return nil, err
+	entries := func(projectView bool) func(http.ResponseWriter, *http.Request, identity.Principal) (any, error) {
+		return func(_ http.ResponseWriter, r *http.Request, actor identity.Principal) (any, error) {
+			q := r.URL.Query()
+			window, err := parseRange(q.Get("project"), q.Get("start"), q.Get("end"))
+			if err != nil {
+				return nil, err
+			}
+			offset, err1 := strconv.Atoi(q.Get("offset"))
+			limit, err2 := strconv.Atoi(q.Get("limit"))
+			if err1 != nil || err2 != nil || offset < 0 || offset > 1_000_000 || (limit != 10 && limit != 20 && limit != 50) {
+				return nil, errInput
+			}
+			search := strings.TrimSpace(q.Get("q"))
+			if (!projectView && search != "") || utf8.RuneCountInString(search) > 200 {
+				return nil, errInput
+			}
+			page := paging{Search: search, Status: q.Get("status"), Sort: q.Get("sort"), Direction: q.Get("dir"), Offset: offset, Limit: limit, ProjectView: projectView}
+			var out reviewPage
+			err = s.read(r.Context(), func(tx pgx.Tx) error {
+				out, err = s.reviewEntries(r.Context(), tx, actor, window, page)
+				return err
+			})
+			return out, err
 		}
-		offset, err1 := strconv.Atoi(q.Get("offset"))
-		limit, err2 := strconv.Atoi(q.Get("limit"))
-		if err1 != nil || err2 != nil || offset < 0 || offset > 1_000_000 || (limit != 10 && limit != 20 && limit != 50) {
-			return nil, errInput
-		}
-		page := paging{Status: q.Get("status"), Sort: q.Get("sort"), Direction: q.Get("dir"), Offset: offset, Limit: limit}
-		var out reviewPage
-		err = s.read(r.Context(), func(tx pgx.Tx) error {
-			out, err = s.reviewEntries(r.Context(), tx, actor, window, page)
-			return err
-		})
-		return out, err
-	})
+	}
+	handle("GET", "/review/entries", entries(false))
+	handle("GET", "/project-entries", entries(true))
 	handle("POST", "/review/decision", func(w http.ResponseWriter, r *http.Request, actor identity.Principal) (any, error) {
 		input, err := decode[decision](w, r)
 		if err != nil {

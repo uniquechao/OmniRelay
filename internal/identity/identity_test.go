@@ -23,6 +23,10 @@ import (
 )
 
 func TestReturnPathStaysOnWorkbench(t *testing.T) {
+	const reportSearch = "/#/projects/p-1/reports?day=2026-11-19&q=%E9%AA%8C%E6%94%B6%2A"
+	if got, err := localReturnPath(reportSearch); err != nil || got != reportSearch {
+		t.Fatalf("encoded report search resolved to %q: %v", got, err)
+	}
 	for _, path := range []string{"", "/", "/#/feishu/drive", "/#/projects", "/#/projects/p-1/reports/brief/r-1", "/#/projects/p-1/tasks/source/message/m-1?chat_id=oc_1", "/#/workbench", "/#/system/users", "/#/system/roles", "/#/system/audit", "/#/system/feishu-bot", "/#/system/settings"} {
 		if _, err := localReturnPath(path); err != nil {
 			t.Errorf("valid path %q was rejected", path)

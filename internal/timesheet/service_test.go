@@ -2,7 +2,10 @@ package timesheet
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -161,7 +164,7 @@ func TestTimesheetLifecycleAndReviewBoundaries(t *testing.T) {
 	}
 	window, _ := parseRange("alpha", "2026-11-30", "2026-12-06")
 	err = s.read(ctx, func(tx pgx.Tx) error {
-		page, err := s.reviewEntries(ctx, tx, manager, window, paging{"pending", "member", "asc", 0, 10})
+		page, err := s.reviewEntries(ctx, tx, manager, window, paging{Status: "pending", Sort: "member", Direction: "asc", Limit: 10})
 		if err != nil || page.Total != 1 || page.Items[0].Version != 3 {
 			t.Fatalf("review page: %+v %v", page, err)
 		}
@@ -185,6 +188,148 @@ func TestTimesheetLifecycleAndReviewBoundaries(t *testing.T) {
 	request.Period = true
 	if n, err := s.decide(ctx, manager, request); err != nil || n != 1 {
 		t.Fatalf("period decision: %d %v", n, err)
+	}
+}
+
+func TestProjectEntriesHTTPKeepsSubmissionsVisibleAndScoped(t *testing.T) {
+	s, admin, manager, member := fixture(t)
+	_, err := s.DB.Exec(t.Context(), `INSERT INTO timesheet_reports
+		(tenant_key,app_id,account_id,work_date,channel,submitted_at)
+		VALUES ('tenant','app','manager','2026-12-02','web',now()),
+			('tenant','app','member','2026-12-02','web',now());
+		INSERT INTO timesheet_entries (tenant_key,app_id,account_id,work_date,position,project_id,units,work,plan,status)
+		VALUES ('tenant','app','manager','2026-12-02',0,'alpha',400,'设备验收材料','明日跟进','approved'),
+			('tenant','app','member','2026-12-02',0,'alpha',400,'成员验收材料','明日跟进','pending');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(actor identity.Principal, path string, dest any) {
+		t.Helper()
+		mux := http.NewServeMux()
+		s.Register(mux, func(http.ResponseWriter, *http.Request, identity.SessionPolicy) (identity.Principal, bool) {
+			return actor, true
+		})
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/timesheets"+path, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s %s: %d %s", actor.AccountID, path, w.Code, w.Body.String())
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), dest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const entries = "/project-entries?status=all&sort=date&dir=desc&offset=0&limit=10"
+	const date = "&project=alpha&start=2026-12-02&end=2026-12-02"
+	var page reviewPage
+	get(member, entries+date, &page)
+	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].Work != "成员验收材料" || page.Items[0].Reviewable {
+		t.Fatalf("member submission isolation: %+v", page)
+	}
+	get(manager, entries+date, &page)
+	if page.Total != 2 || len(page.Items) != 2 || !page.Items[0].Reviewable || !page.Items[1].Reviewable {
+		t.Fatalf("workday submissions: %+v", page)
+	}
+	s.off = append(s.off, "2026-12-02")
+	for _, actor := range []identity.Principal{manager, admin} {
+		get(actor, entries+date, &page)
+		if page.Total != 2 || len(page.Items) != 2 || page.Items[0].Reviewable || page.Items[1].Reviewable {
+			t.Fatalf("%s off-day submissions: %+v", actor.AccountID, page)
+		}
+		var summary totals
+		get(actor, "/review/totals?"+date[1:], &summary)
+		if summary != (totals{}) {
+			t.Fatalf("%s off-day totals: %+v", actor.AccountID, summary)
+		}
+	}
+	_, err = s.decide(t.Context(), manager, decision{
+		Project: "alpha", Start: "2026-12-02", End: "2026-12-02",
+		Action: "comment", Text: "休息日只读", Targets: []target{{page.Items[0].ID, page.Items[0].Version}},
+	})
+	if !errors.Is(err, errForbidden) {
+		t.Fatalf("off-day review: %v", err)
+	}
+	const otherDate = "&project=alpha&start=2026-12-05&end=2026-12-05"
+	get(manager, entries+otherDate+"&q=验收材料", &page)
+	if page.Total != 2 || len(page.Items) != 2 || page.Items[0].Reviewable || page.Items[1].Day != "2026-12-02" {
+		t.Fatalf("cross-date text search: %+v", page)
+	}
+	get(manager, entries+otherDate+"&q=经理", &page)
+	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].Work != "设备验收材料" {
+		t.Fatalf("author search: %+v", page)
+	}
+	get(member, entries+otherDate+"&q=经理", &page)
+	if page.Total != 0 || len(page.Items) != 0 {
+		t.Fatalf("member search disclosed another author: %+v", page)
+	}
+}
+
+func TestProjectEntriesKeepHistoricalReportsReadOnlyAndScoped(t *testing.T) {
+	s, admin, manager, member := fixture(t)
+	ctx := t.Context()
+	_, err := s.DB.Exec(ctx, `INSERT INTO timesheet_reports
+		(tenant_key,app_id,account_id,work_date,channel,submitted_at)
+		VALUES ('tenant','app','manager','2026-12-01','legacy',now()),
+			('tenant','app','member','2026-12-01','legacy',now());
+		INSERT INTO timesheet_entries (tenant_key,app_id,account_id,work_date,position,project_id,units,work,plan,status)
+		VALUES ('tenant','app','manager','2026-12-01',0,'alpha',0,'经理的历史日报','','historical'),
+			('tenant','app','member','2026-12-01',0,'alpha',0,'成员的历史日报','','historical');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	window, err := parseRange("alpha", "2026-12-01", "2026-12-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var historical target
+	if err := s.read(ctx, func(tx pgx.Tx) error {
+		page := paging{Status: "all", Sort: "member", Direction: "asc", Limit: 10, ProjectView: true}
+		for _, actor := range []identity.Principal{admin, manager, member} {
+			wantReview := actor.AccountID != member.AccountID
+			wantCount := 2
+			if !wantReview {
+				wantCount = 1
+			}
+			got, err := s.reviewEntries(ctx, tx, actor, window, page)
+			if err != nil || got.Total != wantCount || len(got.Items) != wantCount || got.CanReview != wantReview {
+				t.Fatalf("%s project entries: %+v %v", actor.AccountID, got, err)
+			}
+			if !wantReview {
+				if got.Items[0].Work != "成员的历史日报" {
+					t.Fatalf("member read another person's report: %+v", got)
+				}
+				historical = target{got.Items[0].ID, got.Items[0].Version}
+			}
+		}
+		otherProject := window
+		otherProject.Project = "beta"
+		if _, err := s.reviewEntries(ctx, tx, manager, otherProject, page); !errors.Is(err, errForbidden) {
+			t.Fatalf("manager read an unrelated project: %v", err)
+		}
+		searchWindow, err := parseRange("alpha", "2026-12-05", "2026-12-05")
+		if err != nil {
+			return err
+		}
+		page.Search = "历史日报"
+		found, err := s.reviewEntries(ctx, tx, manager, searchWindow, page)
+		if err != nil || found.Total != 2 || len(found.Items) != 2 || found.Items[0].Reviewable {
+			t.Fatalf("cross-date legacy search: %+v %v", found, err)
+		}
+		page.Search = ""
+		page.ProjectView = false
+		got, err := s.reviewEntries(ctx, tx, manager, window, page)
+		if err != nil || got.Total != 0 {
+			t.Fatalf("historical reports in global review: %+v %v", got, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.decide(ctx, manager, decision{
+		Project: "alpha", Start: "2026-12-01", End: "2026-12-01",
+		Action: "comment", Text: "历史日报应保持只读", Targets: []target{historical},
+	})
+	if !errors.Is(err, errForbidden) {
+		t.Fatalf("manager wrote to a historical report: %v", err)
 	}
 }
 

@@ -58,7 +58,9 @@ const states: Record<string, string> = {
   body_unavailable: '正文暂不可用',
 }
 const label = (key: string | null | undefined) => (key && Object.hasOwn(states, key) ? states[key] : '待确认')
-export const withQuery = (path: string, params: URLSearchParams) => path + (params.size ? '?' + params : '')
+// Keep literal asterisks encoded for the workbench and login return route validators.
+export const withQuery = (path: string, params: URLSearchParams) =>
+  path + (params.size ? '?' + params.toString().replaceAll('*', '%2A') : '')
 export function projectRoute(hash: string): ProjectRoute | ProjectListRoute | undefined {
   if (!hash || !/^#\/projects(?:[/?]|$)/.test(hash)) return
   const [path, query = ''] = hash.split('?')
@@ -106,7 +108,7 @@ function endpoint(route: ProjectRoute) {
   const { id, tab, parts, params } = route
   const root = '/api/v1/projects'
   const query = new URLSearchParams()
-  if ((tab === 'meetings' && !parts.length) || (tab === 'reports' && parts.length < 2)) {
+  if ((tab === 'meetings' && !parts.length) || (tab === 'reports' && parts.length === 1)) {
     query.set('page', String(pageNumber(params)))
     query.set('page_size', '25')
   }
@@ -161,9 +163,10 @@ export async function loadProjectWorkspace(
   function readContent() {
     if (tab === 'overview') return overview
     if (['bot', 'docs', 'chats'].includes(contentRoute.tab)) return
+    if (tab === 'reports' && !parts.length) return
     if (board) return read(base + '/board?limit=1')
     const response = read(endpoint(contentRoute))
-    return tab === 'members' || (tab === 'reports' && !parts.length) || tab === 'meetings'
+    return tab === 'members' || tab === 'meetings'
       ? response.then((raw) => z.object({ data: z.unknown() }).parse(raw).data)
       : response
   }
